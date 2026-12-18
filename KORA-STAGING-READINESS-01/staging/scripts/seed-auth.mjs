@@ -21,7 +21,16 @@ const admin = createClient(process.env.KORA_STG_API_URL, process.env.KORA_STG_SE
 async function listAllUsers() {
   const users = [];
   for (let page = 1; ; page += 1) {
-    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 });
+    // STAGING-SC004-01 (run 50407305101): logo após reiniciar o Postgres, o GoTrue pode
+    // responder 5xx até reabrir o pool. Só 5xx é repetido (até ~30 s); qualquer outro erro,
+    // ou 5xx persistente, continua falhando fechado.
+    let data, error;
+    for (let attempt = 1; attempt <= 10; attempt += 1) {
+      ({ data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 }));
+      if (!error || !(Number(error.status) >= 500)) break;
+      console.log(`KORA-STG SEED: listUsers ${error.status}; nova tentativa ${attempt}/10`);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
     if (error) throw new Error(`KORA-STG SEED: listUsers falhou (${error.status ?? error.code})`);
     users.push(...data.users);
     if (data.users.length < 200) return users;

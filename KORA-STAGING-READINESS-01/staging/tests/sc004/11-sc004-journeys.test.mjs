@@ -88,7 +88,9 @@ test("J2 professor A1 vê só a atribuição canônica (vínculo legado não con
 
 test("J3 Chamada: professor obtém alunos pela roster; leitura direta de matrículas não libera", async () => {
   const p = await as("profA1");
-  const direto = okData(await p.from("matriculas").select("usuario:usuarios(id, nome)").eq("turma_id", A.turmaA1).eq("situacao", "ativa"), "matriculas");
+  // Prova de RLS sem embed: o embed matriculas->usuarios de api.js é ambíguo no PostgREST
+  // (PGRST201, FKs duplicadas desde a 040) e é cobrado como defeito de produto em J9.
+  const direto = okData(await p.from("matriculas").select("id, usuario_id").eq("turma_id", A.turmaA1).eq("situacao", "ativa"), "matriculas");
   assert.equal(direto.length, 0, "RLS de matriculas não libera professor (por isso a UI usa a roster)");
   const r = okData(await roster(p, st.a1port), "teacher_assignment_roster");
   assert.deepEqual(rosterNames(r), [M.users.alunoA1.nome, M.users.alunoA1b.nome].sort());

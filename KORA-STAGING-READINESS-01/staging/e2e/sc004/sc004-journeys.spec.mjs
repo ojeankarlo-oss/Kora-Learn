@@ -14,7 +14,9 @@ const OPCAO_A1_MAT = `${TURMA_A1} — ${MAT_A}`;
 const NOMES_B = [M.tenants.B.nome, M.users.gestorB.nome, M.users.profB1.nome, M.users.alunoB1.nome, M.turmas.B1.nome, M.disciplinas.B.nome];
 const NOMES_A = [M.tenants.A.nome, PROF_A1, M.users.profA2.nome, M.users.alunoA1.nome, TURMA_A1, M.turmas.A2.nome];
 
-test.describe.configure({ mode: "serial" });
+// Ordem do arquivo preservada (1 worker), mas sem modo serial: uma falha não impede que as
+// demais jornadas rodem e reportem o próprio resultado (run 50407305101: 8 "did not run").
+test.describe.configure({ mode: "default" });
 test.skip(!PASSWORD, "KORA_STG_FIXTURE_PASSWORD ausente (NOT RUN)");
 
 async function login(page, alias) {
@@ -32,9 +34,9 @@ async function expectNoneOf(page, nomes, quem) {
   for (const s of nomes) expect(text, `${quem} exibiu "${s}"`).not.toContain(s);
 }
 
-// Contêiner mais interno que contém o título da tela de atribuições.
-const painelAtribuicoes = (page) => page.locator("div")
-  .filter({ has: page.getByText("Atribuição professor ↔ turma ↔ disciplina", { exact: false }) }).last();
+// Painel de atribuições = pai direto do título (VinculosProfessorTurma: <div box><div título/>…).
+// run 50407305101: o filtro por ancestrais resolvia um <div> sem os 3 <select>.
+const painelAtribuicoes = (page) => page.getByText("Atribuição professor ↔ turma ↔ disciplina", { exact: true }).locator("xpath=..");
 
 async function abrirAtribuicoes(page) {
   await page.getByRole("button", { name: "Configurações", exact: true }).click();
