@@ -4,9 +4,10 @@ import {
   CheckCircle2, XCircle, AlertCircle, CheckCheck,
 } from "lucide-react";
 import {
-  minhasTurmasParaChamada, criarRegistroAula, alunosDaTurma,
+  minhasTurmasParaChamada, criarRegistroAula, alunosDaTurma, alunosDaAtribuicao,
   lancarPresencas, historicoAulasTurma,
 } from "./lib/api";
+import { rotuloOpcao, mensagemErroChamada } from "./lib/atribuicoes";
 
 const AMBIENTES_SUGERIDOS = ["Sala de aula", "Quadra", "Laboratório", "Online", "Externo"];
 
@@ -41,7 +42,7 @@ function resumoPresencas(presencas) {
 export default function Chamada({ toast, T }) {
   const [turmas, setTurmas] = useState(null);
   const [turmasErro, setTurmasErro] = useState("");
-  const [turmaId, setTurmaId] = useState("");
+  const [opcaoId, setOpcaoId] = useState("");
   const [dataAula, setDataAula] = useState(hojeISO());
   const [tipo, setTipo] = useState("sincrona");
   const [ambiente, setAmbiente] = useState("");
@@ -93,15 +94,32 @@ export default function Chamada({ toast, T }) {
     }
   }, []);
 
+  // Cada opção é uma turma+disciplina; para professor vem da atribuição canônica.
+  const turmaSelecionada = (turmas || []).find((t) => String(t.opcaoId) === String(opcaoId));
+  const turmaId = turmaSelecionada?.turmaId ?? "";
+
   useEffect(() => { carregarHistorico(turmaId); }, [turmaId, carregarHistorico]);
 
-  const turmaSelecionada = (turmas || []).find((t) => String(t.id) === String(turmaId));
-
+  // Professor: alunos vêm de teacher_assignment_roster (atribuição canônica).
+  // Gestor: matrículas ativas da turma (RLS de staff). A lista é carregada ANTES
+  // de criar o registro de aula, para não deixar aula sem alunos nem chamada vazia.
   const iniciarChamada = async () => {
     if (!turmaId) { toast?.("Selecione uma turma."); return; }
     if (!dataAula) { toast?.("Selecione a data da aula."); return; }
     setIniciando(true);
+    setAlunosErro("");
     try {
+      const lista = turmaSelecionada?.atribuicaoId
+        ? await alunosDaAtribuicao({
+            atribuicaoId: turmaSelecionada.atribuicaoId,
+            turmaId,
+            disciplinaId: turmaSelecionada.disciplinaId,
+          })
+        : await alunosDaTurma(turmaId);
+      if (lista.length === 0) {
+        toast?.("Nenhum aluno com matrícula ativa nesta turma. A chamada não foi iniciada.");
+        return;
+      }
       const registro = await criarRegistroAula({
         turmaId,
         disciplinaId: turmaSelecionada?.disciplinaId ?? null,
@@ -111,17 +129,14 @@ export default function Chamada({ toast, T }) {
         observacao: observacao.trim(),
       });
       setRegistroAtual(registro);
-      setAlunosErro("");
-      setAlunos(null);
-      const lista = await alunosDaTurma(turmaId);
       setAlunos(lista);
       const inicial = {};
       lista.forEach((a) => { inicial[a.id] = "presente"; });
       setPresencasPorAluno(inicial);
     } catch (e) {
       console.error(e);
-      toast?.("Erro ao iniciar a chamada. Verifique se a turma possui disciplina vinculada.");
-      setAlunosErro("Não foi possível carregar os alunos da turma.");
+      toast?.(mensagemErroChamada(e));
+      if (e?.code === "KORA_ATRIBUICAO_INATIVA") { setOpcaoId(""); await carregarTurmas(); }
     } finally {
       setIniciando(false);
     }
@@ -138,15 +153,15 @@ export default function Chamada({ toast, T }) {
   };
 
   const salvarChamada = async () => {
-    if (!registroAtual) return;
+    if (!registroAtual || !(alunos || []).length) return;
     setSalvando(true);
     try {
       const lista = (alunos || []).map((a) => ({
         usuario_id: a.id,
         situacao: presencasPorAluno[a.id] || "presente",
       }));
-      await lancarPresencas(registroAtual.id, lista);
-      toast?.("Chamada salva ✓");
+      const salvas = await lancarPresencas(registroAtual.id, lista);
+      toast?.(`Chamada salva ✓ (${salvas.gravadas} aluno${salvas.gravadas === 1 ? "" : "s"})`);
       setRegistroAtual(null);
       setAlunos(null);
       setPresencasPorAluno({});
@@ -157,7 +172,8 @@ export default function Chamada({ toast, T }) {
       await carregarHistorico(turmaId);
     } catch (e) {
       console.error(e);
-      toast?.("Erro ao salvar a chamada.");
+      // Mantém a chamada aberta para nova tentativa; nada é dado como salvo.
+      toast?.(mensagemErroChamada(e));
     } finally {
       setSalvando(false);
     }
@@ -186,16 +202,16 @@ export default function Chamada({ toast, T }) {
             <Loader2 size={16} className="kl-spin" /> Carregando turmas...
           </div>
         ) : turmas.length === 0 ? (
-          <div style={{ color: corMuted, fontSize: 13 }}>Nenhuma turma disponível para lançar chamada.</div>
+          <div style={{ color: corMuted, fontSize: 13 }}>Nenhuma turma disponível para lançar chamada. Se você é professor, peça à gestão da escola para atribuir sua turma e disciplina.</div>
         ) : (
           <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
               <div>
                 <label style={rotulo}>Turma</label>
-                <select style={campo} value={turmaId} onChange={(e) => { setTurmaId(e.target.value); setRegistroAtual(null); setAlunos(null); }} disabled={!!registroAtual}>
+                <select style={campo} value={opcaoId} onChange={(e) => { setOpcaoId(e.target.value); setRegistroAtual(null); setAlunos(null); }} disabled={!!registroAtual}>
                   <option value="">Selecione...</option>
                   {turmas.map((t) => (
-                    <option key={t.id} value={t.id}>{t.nome}</option>
+                    <option key={t.opcaoId} value={t.opcaoId}>{rotuloOpcao(t)}</option>
                   ))}
                 </select>
               </div>

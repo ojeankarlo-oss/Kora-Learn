@@ -378,6 +378,14 @@ function AvisosTurma({ turmaId, T, toast }) {
   );
 }
 
+// Agenda (avisos_turma) do professor fica oculta: desde a migration 042 não há
+// política canônica de escrita/leitura de avisos para professor, e toda chamada
+// retornaria 42501. AvisosTurma e as funções de api.js ficam preservadas para
+// reativar quando existir autorização canônica no backend (ver
+// docs/SCHOOL_CORE_ROADMAP.md, "Agenda do professor"). Alunos continuam lendo
+// avisos pelo AlunoApp; gestores não usam o ProfessorApp.
+export const AGENDA_PROFESSOR_HABILITADA = false;
+
 /* ============================================================
    PROFESSOR APP
    ============================================================ */
@@ -407,7 +415,8 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
 
   useEffect(() => { carregarTurmas(); }, [carregarTurmas]);
 
-  const turmaSelecionada = (turmas || []).find((t) => String(t.turmaId) === String(turmaSelecionadaId));
+  // Uma entrada por atribuição ativa (turma+disciplina), vinda de my_teacher_assignments.
+  const turmaSelecionada = (turmas || []).find((t) => String(t.opcaoId) === String(turmaSelecionadaId));
 
   const box = { background: T?.card || "#fff", borderRadius: 14, border: `1px solid ${corLine}`, padding: 16, marginBottom: 16 };
 
@@ -416,7 +425,7 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
     { id: "avisos", label: "Agenda", icon: Bell },
     { id: "chamada", label: "Chamada", icon: ClipboardList },
     { id: "avaliacoes", label: "Avaliações", icon: FileQuestion },
-  ];
+  ].filter((a) => a.id !== "avisos" || AGENDA_PROFESSOR_HABILITADA);
 
   return (
     <ProfessorLayout T={T} perfil={perfil} onLogout={onLogout}>
@@ -445,17 +454,17 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
           <div style={{ ...box, textAlign: "center" }}>
             <Inbox size={26} color={corMuted} />
             <div style={{ fontSize: 13, color: corMuted, marginTop: 6 }}>
-              Nenhuma turma vinculada ainda — fale com a coordenação.
+              Nenhuma turma atribuída a você ainda — peça à gestão da escola para atribuir sua turma e disciplina.
             </div>
           </div>
         ) : !turmaSelecionada ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {turmas.map((t) => (
-              <button key={t.turmaId} onClick={() => { setTurmaSelecionadaId(t.turmaId); setAba("materiais"); }}
+              <button key={t.opcaoId} onClick={() => { setTurmaSelecionadaId(t.opcaoId); setAba("materiais"); }}
                 style={{ ...box, textAlign: "left", cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 0 }}>
                 <div>
                   <div style={{ fontWeight: 800, fontSize: 15, color: corInk }}>{t.turmaNome}</div>
-                  <div style={{ fontSize: 12, color: corMuted, marginTop: 2 }}>{t.cursoNome}</div>
+                  <div style={{ fontSize: 12, color: corMuted, marginTop: 2 }}>{t.disciplinaNome} · {t.cursoNome}</div>
                 </div>
                 <ChevronRight size={18} color={corMuted} />
               </button>
@@ -468,7 +477,7 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
               <ChevronLeft size={16} /> Minhas turmas
             </button>
             <div style={{ fontWeight: 800, fontSize: 17, color: corInk, marginBottom: 4 }}>{turmaSelecionada.turmaNome}</div>
-            <div style={{ fontSize: 12, color: corMuted, marginBottom: 14 }}>{turmaSelecionada.cursoNome}</div>
+            <div style={{ fontSize: 12, color: corMuted, marginBottom: 14 }}>{turmaSelecionada.disciplinaNome} · {turmaSelecionada.cursoNome}</div>
 
             <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
               {ABAS.map(({ id, label, icon: Icon }) => (
@@ -482,7 +491,7 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
             {aba === "materiais" && (
               <MateriaisTurma turmaId={turmaSelecionada.turmaId} disciplinaId={turmaSelecionada.disciplinaId} T={T} toast={toast} />
             )}
-            {aba === "avisos" && (
+            {aba === "avisos" && AGENDA_PROFESSOR_HABILITADA && (
               <AvisosTurma turmaId={turmaSelecionada.turmaId} T={T} toast={toast} />
             )}
             {aba === "chamada" && (

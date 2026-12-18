@@ -3,6 +3,7 @@
 // Salvar em: src/lib/api.js
 // ============================================================
 import { supabase } from "./supabaseClient";
+import { opcoesDoGestor, opcoesDoProfessor, alunosDaRoster, conferirPresencasSalvas } from "./atribuicoes";
 
 /* ---------------- AUTENTICACAO ---------------- */
 
@@ -777,67 +778,68 @@ export async function reativarColaborador(id) {
 
 /* ---------------- TURMAS / PROFESSORES / CHAMADA / FREQUENCIA ---------------- */
 
-export async function listarVinculosProfessorTurma() {
+// Atribuições canônicas professor–turma–disciplina (SC-004). Leitura sujeita à
+// RLS atribuicoes_staff_all (gestão do próprio tenant); escrita só pelas RPCs.
+export async function listarAtribuicoesProfessor() {
   const { data, error } = await supabase
-    .from("professores_turmas")
-    .select("id, usuario_id, turma_id, professor:usuarios(id, nome), turma:turmas(id, nome)")
-    .order("turma_id");
+    .from("atribuicoes_academicas_professor")
+    .select("id, professor_id, turma_id, disciplina_id, created_at, professor:usuarios(id, nome), turma:turmas(id, nome), disciplina:disciplinas(id, nome)")
+    .eq("ativo", true)
+    .order("created_at", { ascending: false });
   if (error) throw error;
   return data ?? [];
 }
 
-// Usuarios com perfil 'professor', para o dropdown de vinculo.
+// Professores ativos do tenant, para o dropdown de atribuição.
 export async function listarProfessores() {
   const { data, error } = await supabase
     .from("usuarios")
     .select("id, nome, email")
     .eq("perfil", "professor")
+    .eq("ativo", true)
     .order("nome");
   if (error) throw error;
   return data ?? [];
 }
 
-// Turmas ativas do tenant, para o dropdown de vinculo.
+// Turmas ativas do tenant (com o curso, para listar as disciplinas válidas).
 export async function listarTurmasAtivas() {
   const { data, error } = await supabase
     .from("turmas")
-    .select("id, nome")
+    .select("id, nome, curso_id")
     .eq("ativa", true)
     .order("nome");
   if (error) throw error;
   return data ?? [];
 }
 
-export async function vincularProfessorTurma(usuarioId, turmaId) {
-  const perfil = await meuPerfil();
-  const { error } = await supabase.from("professores_turmas").insert({
-    tenant_id: perfil.tenant_id,
-    usuario_id: usuarioId,
-    turma_id: turmaId,
+export async function criarAtribuicaoProfessor({ professorId, turmaId, disciplinaId }) {
+  const { data, error } = await supabase.rpc("create_teacher_assignment", {
+    p_teacher_user_id: professorId,
+    p_class_id: turmaId,
+    p_subject_id: disciplinaId,
   });
   if (error) throw error;
+  return data;
 }
 
-export async function desvincularProfessorTurma(vinculoId) {
-  const { error } = await supabase.from("professores_turmas").delete().eq("id", vinculoId);
-  if (error) throw error;
-}
-
-// Junta cada turma com a primeira disciplina do seu curso (MVP: 1 disciplina por turma).
-function montarTurmasComDisciplina(turmas) {
-  return (turmas ?? []).filter(Boolean).map((t) => {
-    const disciplinas = (t.curso?.disciplinas ?? []).slice().sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
-    return {
-      id: t.id,
-      nome: t.nome,
-      disciplinaId: disciplinas[0]?.id ?? null,
-      disciplinaNome: disciplinas[0]?.nome ?? "",
-    };
+// Revoga (ativo=false, revoked_at) sem apagar o histórico.
+export async function revogarAtribuicaoProfessor(atribuicaoId) {
+  const { data, error } = await supabase.rpc("revoke_teacher_assignment", {
+    p_assignment_id: atribuicaoId,
   });
+  if (error) throw error;
+  if (data !== true) {
+    const naoRevogada = new Error("atribuição não encontrada ou já revogada");
+    naoRevogada.code = "KORA_NAO_REVOGADA";
+    throw naoRevogada;
+  }
+  return true;
 }
 
-// Turmas as quais o usuario logado tem acesso para lancar presenca.
-// Gestor/super_admin: todas as turmas ativas do tenant. Demais perfis: so as vinculadas via professores_turmas.
+// Opções de chamada do usuário logado (uma por turma+disciplina).
+// Gestor/super_admin: todas as turmas ativas do tenant (1ª disciplina do curso).
+// Professor: somente as atribuições canônicas ativas (my_teacher_assignments).
 export async function minhasTurmasParaChamada() {
   const perfil = await meuPerfil();
   const souStaffGestor = perfil?.perfil === "gestor" || perfil?.perfil === "super_admin";
@@ -849,15 +851,12 @@ export async function minhasTurmasParaChamada() {
       .eq("ativa", true)
       .order("nome");
     if (error) throw error;
-    return montarTurmasComDisciplina(data);
+    return opcoesDoGestor(data);
   }
 
-  const { data, error } = await supabase
-    .from("professores_turmas")
-    .select("turma:turmas(id, nome, curso:cursos(id, nome, disciplinas(id, nome, ordem)))")
-    .eq("usuario_id", perfil.id);
+  const { data, error } = await supabase.rpc("my_teacher_assignments");
   if (error) throw error;
-  return montarTurmasComDisciplina((data ?? []).map((v) => v.turma));
+  return opcoesDoProfessor(data);
 }
 
 export async function criarRegistroAula({ turmaId, disciplinaId, dataAula, tipo, ambiente, observacao }) {
@@ -880,6 +879,28 @@ export async function criarRegistroAula({ turmaId, disciplinaId, dataAula, tipo,
   return data;
 }
 
+// Alunos da chamada do PROFESSOR: só pela atribuição canônica
+// (teacher_assignment_roster), pois a RLS de matriculas não libera professor.
+// Lista vazia + atribuição fora de my_teacher_assignments => revogada/inativa.
+export async function alunosDaAtribuicao({ atribuicaoId, turmaId, disciplinaId }) {
+  const { data, error } = await supabase.rpc("teacher_assignment_roster", { p_assignment_id: atribuicaoId });
+  if (error) throw error;
+  const alunos = alunosDaRoster(data, { turmaId, disciplinaId });
+  if (alunos.length === 0 && !(await atribuicaoAtiva(atribuicaoId))) {
+    const inativa = new Error("atribuição revogada ou inativa");
+    inativa.code = "KORA_ATRIBUICAO_INATIVA";
+    throw inativa;
+  }
+  return alunos;
+}
+
+export async function atribuicaoAtiva(atribuicaoId) {
+  const { data, error } = await supabase.rpc("my_teacher_assignments");
+  if (error) throw error;
+  return (data ?? []).some((a) => String(a.assignment_id) === String(atribuicaoId));
+}
+
+// Alunos da chamada do GESTOR (RLS de staff em matriculas).
 export async function alunosDaTurma(turmaId) {
   const { data, error } = await supabase
     .from("matriculas")
@@ -902,10 +923,19 @@ export async function lancarPresencas(registroAulaId, listaPresencas) {
     usuario_id: p.usuario_id,
     situacao: p.situacao,
   }));
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("presencas")
-    .upsert(registros, { onConflict: "registro_aula_id,usuario_id" });
+    .upsert(registros, { onConflict: "registro_aula_id,usuario_id" })
+    .select("id, usuario_id");
   if (error) throw error;
+  // Nunca confirmar o que o banco não devolveu como gravado.
+  const conferencia = conferirPresencasSalvas(registros, data);
+  if (!conferencia.ok) {
+    const incompleta = new Error(`presenças gravadas ${conferencia.gravadas}/${conferencia.enviadas}`);
+    incompleta.code = "KORA_PRESENCAS_INCOMPLETAS";
+    throw incompleta;
+  }
+  return conferencia;
 }
 
 export async function historicoAulasTurma(turmaId) {
@@ -1292,40 +1322,12 @@ export async function corrigirRespostaAvaliacao(respostaId, pontos, comentario) 
 }
 /* ---------------- PROFESSOR (turmas, materiais, avisos) ---------------- */
 
-// Junta cada turma retornada pela RPC com a primeira disciplina do curso
-// (MVP: 1 disciplina por turma, mesmo criterio de montarTurmasComDisciplina).
-async function enriquecerTurmasProfessorComDisciplina(turmasRpc) {
-  const turmaIds = [...new Set((turmasRpc ?? []).map((t) => t.turma_id).filter(Boolean))];
-  if (turmaIds.length === 0) return [];
-
-  const { data, error } = await supabase
-    .from("turmas")
-    .select("id, curso:cursos(id, nome, disciplinas(id, nome, ordem))")
-    .in("id", turmaIds);
-  if (error) throw error;
-
-  const disciplinaPorTurma = {};
-  (data ?? []).forEach((t) => {
-    const disciplinas = (t.curso?.disciplinas ?? []).slice().sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
-    disciplinaPorTurma[t.id] = disciplinas[0] ?? null;
-  });
-
-  return turmasRpc.map((t) => ({
-    turmaId: t.turma_id,
-    turmaNome: t.turma_nome,
-    cursoId: (data ?? []).find((turma) => turma.id === t.turma_id)?.curso?.id ?? null,
-    cursoNome: t.curso_nome,
-    disciplinaId: disciplinaPorTurma[t.turma_id]?.id ?? null,
-    disciplinaNome: disciplinaPorTurma[t.turma_id]?.nome ?? "",
-  }));
-}
-
-// Turmas vinculadas ao professor logado (via professores_turmas), enriquecidas
-// com a disciplina da turma para uso no formulario de publicar material.
+// Atribuições ativas do professor logado (uma por turma+disciplina), usadas em
+// Materiais, Avisos e Avaliações. Fonte: my_teacher_assignments (SC-004).
 export async function minhasTurmasProfessor() {
-  const { data, error } = await supabase.rpc("minhas_turmas_professor");
+  const { data, error } = await supabase.rpc("my_teacher_assignments");
   if (error) throw error;
-  return enriquecerTurmasProfessorComDisciplina(data ?? []);
+  return opcoesDoProfessor(data);
 }
 
 export async function materiaisDaTurma(turmaId) {
