@@ -4,10 +4,10 @@ import {
   CheckCircle2, XCircle, AlertCircle, CheckCheck,
 } from "lucide-react";
 import {
-  minhasTurmasParaChamada, criarRegistroAula, alunosDaTurma,
+  minhasTurmasParaChamada, criarRegistroAula, alunosDaTurma, alunosDaAtribuicao,
   lancarPresencas, historicoAulasTurma,
 } from "./lib/api";
-import { rotuloOpcao } from "./lib/atribuicoes";
+import { rotuloOpcao, mensagemErroChamada } from "./lib/atribuicoes";
 
 const AMBIENTES_SUGERIDOS = ["Sala de aula", "Quadra", "Laboratório", "Online", "Externo"];
 
@@ -100,11 +100,26 @@ export default function Chamada({ toast, T }) {
 
   useEffect(() => { carregarHistorico(turmaId); }, [turmaId, carregarHistorico]);
 
+  // Professor: alunos vêm de teacher_assignment_roster (atribuição canônica).
+  // Gestor: matrículas ativas da turma (RLS de staff). A lista é carregada ANTES
+  // de criar o registro de aula, para não deixar aula sem alunos nem chamada vazia.
   const iniciarChamada = async () => {
     if (!turmaId) { toast?.("Selecione uma turma."); return; }
     if (!dataAula) { toast?.("Selecione a data da aula."); return; }
     setIniciando(true);
+    setAlunosErro("");
     try {
+      const lista = turmaSelecionada?.atribuicaoId
+        ? await alunosDaAtribuicao({
+            atribuicaoId: turmaSelecionada.atribuicaoId,
+            turmaId,
+            disciplinaId: turmaSelecionada.disciplinaId,
+          })
+        : await alunosDaTurma(turmaId);
+      if (lista.length === 0) {
+        toast?.("Nenhum aluno com matrícula ativa nesta turma. A chamada não foi iniciada.");
+        return;
+      }
       const registro = await criarRegistroAula({
         turmaId,
         disciplinaId: turmaSelecionada?.disciplinaId ?? null,
@@ -114,17 +129,14 @@ export default function Chamada({ toast, T }) {
         observacao: observacao.trim(),
       });
       setRegistroAtual(registro);
-      setAlunosErro("");
-      setAlunos(null);
-      const lista = await alunosDaTurma(turmaId);
       setAlunos(lista);
       const inicial = {};
       lista.forEach((a) => { inicial[a.id] = "presente"; });
       setPresencasPorAluno(inicial);
     } catch (e) {
       console.error(e);
-      toast?.("Erro ao iniciar a chamada. Verifique se a turma e a disciplina estão atribuídas a você.");
-      setAlunosErro("Não foi possível carregar os alunos da turma.");
+      toast?.(mensagemErroChamada(e));
+      if (e?.code === "KORA_ATRIBUICAO_INATIVA") { setOpcaoId(""); await carregarTurmas(); }
     } finally {
       setIniciando(false);
     }
@@ -141,15 +153,15 @@ export default function Chamada({ toast, T }) {
   };
 
   const salvarChamada = async () => {
-    if (!registroAtual) return;
+    if (!registroAtual || !(alunos || []).length) return;
     setSalvando(true);
     try {
       const lista = (alunos || []).map((a) => ({
         usuario_id: a.id,
         situacao: presencasPorAluno[a.id] || "presente",
       }));
-      await lancarPresencas(registroAtual.id, lista);
-      toast?.("Chamada salva ✓");
+      const salvas = await lancarPresencas(registroAtual.id, lista);
+      toast?.(`Chamada salva ✓ (${salvas.gravadas} aluno${salvas.gravadas === 1 ? "" : "s"})`);
       setRegistroAtual(null);
       setAlunos(null);
       setPresencasPorAluno({});
@@ -160,7 +172,8 @@ export default function Chamada({ toast, T }) {
       await carregarHistorico(turmaId);
     } catch (e) {
       console.error(e);
-      toast?.("Erro ao salvar a chamada.");
+      // Mantém a chamada aberta para nova tentativa; nada é dado como salvo.
+      toast?.(mensagemErroChamada(e));
     } finally {
       setSalvando(false);
     }

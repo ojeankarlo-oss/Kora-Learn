@@ -28,6 +28,10 @@ Use these statuses: **CLOSED**, **AUDIT**, **GAP IDENTIFIED**, **IMPLEMENTATION*
 
 Canonical completion after SC-003: `9959819af0524fc1116e6664c8466fe38d9bf362`.
 
+## Pending: teacher Agenda (avisos_turma) — Issue #13 decision
+
+Since migration 042 dropped `avisos_professor` without a canonical replacement, no teacher can read or write `avisos_turma` (42501). Product decision (PR #14): the Agenda tab is **hidden for teachers** (`AGENDA_PROFESSOR_HABILITADA = false` in `src/ProfessorApp.jsx`). `AvisosTurma` and the `api.js` functions stay in place for reuse. No RLS was changed to work around it, and no migration 053 was created in that sprint. Student reading (`avisos_student_select`) is unaffected. Re-enabling requires a new numbered migration with a canonical teacher policy (tenant + active assignment for the class), negative School A × School B tests and independent audit, followed by flipping the flag.
+
 ## SC-014 homologation target
 
 Use at least two independent tenants, School A and School B. Prove the complete flow: school configuration → academic period → teacher → class/subject assignment → student → guardian → enrollment → attendance → assessment → grade/result → student/family visibility → management visibility. Negative homologation must prove School A cannot read, mutate, or create relationships with School B data. Core homologation is separate from optional future product differentiation.

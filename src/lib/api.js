@@ -3,7 +3,7 @@
 // Salvar em: src/lib/api.js
 // ============================================================
 import { supabase } from "./supabaseClient";
-import { opcoesDoGestor, opcoesDoProfessor } from "./atribuicoes";
+import { opcoesDoGestor, opcoesDoProfessor, alunosDaRoster, conferirPresencasSalvas } from "./atribuicoes";
 
 /* ---------------- AUTENTICACAO ---------------- */
 
@@ -879,6 +879,28 @@ export async function criarRegistroAula({ turmaId, disciplinaId, dataAula, tipo,
   return data;
 }
 
+// Alunos da chamada do PROFESSOR: só pela atribuição canônica
+// (teacher_assignment_roster), pois a RLS de matriculas não libera professor.
+// Lista vazia + atribuição fora de my_teacher_assignments => revogada/inativa.
+export async function alunosDaAtribuicao({ atribuicaoId, turmaId, disciplinaId }) {
+  const { data, error } = await supabase.rpc("teacher_assignment_roster", { p_assignment_id: atribuicaoId });
+  if (error) throw error;
+  const alunos = alunosDaRoster(data, { turmaId, disciplinaId });
+  if (alunos.length === 0 && !(await atribuicaoAtiva(atribuicaoId))) {
+    const inativa = new Error("atribuição revogada ou inativa");
+    inativa.code = "KORA_ATRIBUICAO_INATIVA";
+    throw inativa;
+  }
+  return alunos;
+}
+
+export async function atribuicaoAtiva(atribuicaoId) {
+  const { data, error } = await supabase.rpc("my_teacher_assignments");
+  if (error) throw error;
+  return (data ?? []).some((a) => String(a.assignment_id) === String(atribuicaoId));
+}
+
+// Alunos da chamada do GESTOR (RLS de staff em matriculas).
 export async function alunosDaTurma(turmaId) {
   const { data, error } = await supabase
     .from("matriculas")
@@ -901,10 +923,19 @@ export async function lancarPresencas(registroAulaId, listaPresencas) {
     usuario_id: p.usuario_id,
     situacao: p.situacao,
   }));
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("presencas")
-    .upsert(registros, { onConflict: "registro_aula_id,usuario_id" });
+    .upsert(registros, { onConflict: "registro_aula_id,usuario_id" })
+    .select("id, usuario_id");
   if (error) throw error;
+  // Nunca confirmar o que o banco não devolveu como gravado.
+  const conferencia = conferirPresencasSalvas(registros, data);
+  if (!conferencia.ok) {
+    const incompleta = new Error(`presenças gravadas ${conferencia.gravadas}/${conferencia.enviadas}`);
+    incompleta.code = "KORA_PRESENCAS_INCOMPLETAS";
+    throw incompleta;
+  }
+  return conferencia;
 }
 
 export async function historicoAulasTurma(turmaId) {

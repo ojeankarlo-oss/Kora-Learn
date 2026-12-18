@@ -59,3 +59,44 @@ export function mensagemErroAtribuicao(erro) {
   if (code === "KORA_NAO_REVOGADA") return "A atribuição não foi encontrada ou já estava revogada.";
   return "Não foi possível concluir a operação. Tente novamente.";
 }
+
+// Linhas de public.teacher_assignment_roster(p_assignment_id) -> alunos da chamada.
+// A RPC autoriza no banco (professor dono da atribuição ativa, mesmo tenant) e
+// devolve vazio quando não autoriza. Aqui só se confere que toda linha é da
+// turma e da disciplina da atribuição escolhida; divergência é erro, nunca lista.
+export function alunosDaRoster(linhas, { turmaId, disciplinaId }) {
+  const vistos = new Map();
+  for (const l of linhas ?? []) {
+    if (!l || !l.student_id) continue;
+    if (String(l.class_id) !== String(turmaId) || String(l.subject_id) !== String(disciplinaId)) {
+      const divergente = new Error("roster fora da turma/disciplina da atribuição");
+      divergente.code = "KORA_ROSTER_DIVERGENTE";
+      throw divergente;
+    }
+    if (!vistos.has(l.student_id)) {
+      vistos.set(l.student_id, { id: l.student_id, nome: l.student_name ?? "", matriculaId: l.enrollment_id ?? null });
+    }
+  }
+  return [...vistos.values()].sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+}
+
+// Confirma que cada presença enviada voltou persistida (upsert ... select).
+// Só há "Chamada salva" quando todas as enviadas foram gravadas.
+export function conferirPresencasSalvas(enviadas, salvas) {
+  const esperados = new Set((enviadas ?? []).map((p) => String(p.usuario_id)));
+  const gravados = new Set((salvas ?? []).map((p) => String(p.usuario_id)));
+  const faltando = [...esperados].filter((id) => !gravados.has(id));
+  return { ok: esperados.size > 0 && faltando.length === 0, enviadas: esperados.size, gravadas: gravados.size, faltando };
+}
+
+// Erros da Chamada em mensagens para o professor/gestor.
+export function mensagemErroChamada(erro) {
+  const code = erro?.code;
+  if (code === "42501") return "Sem permissão para esta turma e disciplina. Confirme com a gestão se a atribuição continua ativa.";
+  if (code === "KORA_ATRIBUICAO_INATIVA") return "Sua atribuição a esta turma e disciplina foi revogada ou está inativa.";
+  if (code === "KORA_ROSTER_DIVERGENTE") return "A lista de alunos recebida não corresponde à turma e disciplina escolhidas. Nada foi registrado.";
+  if (code === "KORA_PRESENCAS_INCOMPLETAS") return "A chamada não foi salva por completo. Tente salvar novamente.";
+  if (code === "23514") return "Os dados da aula não correspondem à turma, disciplina ou escola.";
+  if (!code || erro?.name === "TypeError") return "Falha de conexão. Verifique a internet e tente novamente.";
+  return "Não foi possível concluir a chamada. Tente novamente.";
+}

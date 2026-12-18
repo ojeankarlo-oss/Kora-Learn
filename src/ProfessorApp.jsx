@@ -378,6 +378,14 @@ function AvisosTurma({ turmaId, T, toast }) {
   );
 }
 
+// Agenda (avisos_turma) do professor fica oculta: desde a migration 042 não há
+// política canônica de escrita/leitura de avisos para professor, e toda chamada
+// retornaria 42501. AvisosTurma e as funções de api.js ficam preservadas para
+// reativar quando existir autorização canônica no backend (ver
+// docs/SCHOOL_CORE_ROADMAP.md, "Agenda do professor"). Alunos continuam lendo
+// avisos pelo AlunoApp; gestores não usam o ProfessorApp.
+export const AGENDA_PROFESSOR_HABILITADA = false;
+
 /* ============================================================
    PROFESSOR APP
    ============================================================ */
@@ -417,7 +425,7 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
     { id: "avisos", label: "Agenda", icon: Bell },
     { id: "chamada", label: "Chamada", icon: ClipboardList },
     { id: "avaliacoes", label: "Avaliações", icon: FileQuestion },
-  ];
+  ].filter((a) => a.id !== "avisos" || AGENDA_PROFESSOR_HABILITADA);
 
   return (
     <ProfessorLayout T={T} perfil={perfil} onLogout={onLogout}>
@@ -483,7 +491,7 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
             {aba === "materiais" && (
               <MateriaisTurma turmaId={turmaSelecionada.turmaId} disciplinaId={turmaSelecionada.disciplinaId} T={T} toast={toast} />
             )}
-            {aba === "avisos" && (
+            {aba === "avisos" && AGENDA_PROFESSOR_HABILITADA && (
               <AvisosTurma turmaId={turmaSelecionada.turmaId} T={T} toast={toast} />
             )}
             {aba === "chamada" && (
