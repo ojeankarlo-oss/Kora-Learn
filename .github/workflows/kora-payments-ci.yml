@@ -324,6 +324,9 @@ jobs:
       - name: Run Node payment tests
         run: npm ci && npm run test:payments
 
+      - name: Run UTF-8 checker tests
+        run: npm run test:encoding
+
       - name: Run Node Payments API auth tests
         run: npm run test:payments:auth
 
