@@ -95,6 +95,66 @@ jobs:
             ON TABLES TO anon, authenticated;
           SQL
 
+      - name: Prove least-privilege table ACL (migration 052, R54 61/62)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          # Disposable clone of the still-unmigrated kora_ci (same Supabase
+          # roles, bootstrap and default privileges). Snapshot after 001-051,
+          # apply 052 twice, then run the ACL matrix and the fail-closed test.
+          db=kora_acl052
+          admin() { psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 "$@"; }
+          cleanup() {
+            local status=$?
+            if admin -q -c "DROP DATABASE IF EXISTS $db" >/dev/null 2>&1; then
+              echo 'ACL052_CLEANUP: PASS'
+            else
+              echo 'ACL052_CLEANUP: FAIL'
+              status=1
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          admin -q -c "DROP DATABASE IF EXISTS $db" -c "CREATE DATABASE $db TEMPLATE kora_ci"
+          admin -q -c "GRANT CONNECT, CREATE, TEMP ON DATABASE $db TO postgres"
+          # Database-level settings are not copied by TEMPLATE; mirror them.
+          admin -q <<SQL
+          SELECT format('ALTER DATABASE %I SET %s TO %s', '$db', split_part(c, '=', 1),
+            CASE WHEN split_part(c, '=', 1) IN ('search_path', 'temp_tablespaces')
+              THEN substr(c, strpos(c, '=') + 1) ELSE quote_literal(substr(c, strpos(c, '=') + 1)) END)
+          FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
+          CROSS JOIN LATERAL unnest(s.setconfig) AS c
+          WHERE d.datname = 'kora_ci' AND s.setrole = 0
+          \gexec
+          SQL
+          export PGDATABASE="$db"
+          replayed=0
+          for migration in $(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | sort); do
+            name=$(basename "$migration")
+            if (( 10#${name%%_*} < 52 )); then
+              psql -q -v ON_ERROR_STOP=1 -f "$migration" > /dev/null
+              replayed=$((replayed + 1))
+            fi
+          done
+          echo "ACL052_PRE_REPLAY: $replayed migrations (001-051)"
+          psql -v ON_ERROR_STOP=1 -f tests/security/sql/acl052_snapshot.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/052_kora_platform_least_privilege_table_acl.sql
+          psql -v ON_ERROR_STOP=1 -f supabase/migrations/052_kora_platform_least_privilege_table_acl.sql
+          echo 'ACL052_IDEMPOTENT_REAPPLY: PASS'
+          psql -v ON_ERROR_STOP=1 -f tests/security/sql/acl052_qa.sql
+          set +e
+          failclosed=$(psql -v ON_ERROR_STOP=1 -f tests/security/sql/acl052_failclosed_selftest.sql 2>&1)
+          failclosed_status=$?
+          set -e
+          printf '%s\n' "$failclosed"
+          if [[ $failclosed_status -eq 0 || "$failclosed" != *'KORA 052 P1 FAIL: least-privilege table ACL still open: qa_acl052_p1_holder:titulos:TRUNCATE'* ]]; then
+            echo 'ACL052_FAIL_CLOSED_SELFTEST: FAIL'
+            exit 1
+          fi
+          psql -At -v ON_ERROR_STOP=1 -c "SELECT CASE WHEN to_regrole('qa_acl052_p1_holder') IS NULL AND NOT has_table_privilege('authenticated','public.titulos','TRUNCATE') THEN 'ACL052_FAIL_CLOSED_ROLLBACK_CLEAN' ELSE 'ACL052_FAIL_CLOSED_ROLLBACK_DIRTY' END" | grep -Fx 'ACL052_FAIL_CLOSED_ROLLBACK_CLEAN'
+          echo 'ACL052_FAIL_CLOSED_SELFTEST: PASS'
+
       - name: Validate and replay canonical migrations
         shell: bash
         run: |
@@ -326,6 +386,13 @@ jobs:
 
       - name: Run UTF-8 checker tests
         run: npm run test:encoding
+
+      - name: Run static SC-004 and ACL 052 verifiers
+        run: |
+          node tests/school/verify-sc004-r58.mjs
+          node tests/school/verify-sc004-auth-acl.mjs
+          node tests/school/verify-sc004-qa-m1-m3.mjs
+          node tests/security/verify-acl052.mjs
 
       - name: Run Node Payments API auth tests
         run: npm run test:payments:auth

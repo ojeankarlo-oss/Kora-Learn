@@ -91,8 +91,8 @@ SQL
 
 mapfile -t migrations < <(find supabase/migrations -maxdepth 1 -type f -name '*.sql' | LC_ALL=C sort)
 mapfile -t expected_migrations < tests/school/sc004-r58-migrations.txt
-[[ ${#migrations[@]} == 50 && ${#expected_migrations[@]} == 50 ]] || {
-  echo 'BLOCKED: expected 49 historical migrations plus SC004 ACL migration 051' >&2; exit 2;
+[[ ${#migrations[@]} == 51 && ${#expected_migrations[@]} == 51 ]] || {
+  echo 'BLOCKED: expected 50 historical migrations plus least-privilege ACL migration 052' >&2; exit 2;
 }
 declare -A prefixes=()
 for migration in "${migrations[@]}"; do
