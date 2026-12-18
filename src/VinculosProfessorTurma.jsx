@@ -1,24 +1,27 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Link2, Trash2, RefreshCw, Loader2, UserCog } from "lucide-react";
+import { Link2, Ban, RefreshCw, Loader2 } from "lucide-react";
 import {
-  listarVinculosProfessorTurma, listarProfessores, listarTurmasAtivas,
-  vincularProfessorTurma, desvincularProfessorTurma,
+  listarAtribuicoesProfessor, listarProfessores, listarTurmasAtivas, listarDisciplinasDoCurso,
+  criarAtribuicaoProfessor, revogarAtribuicaoProfessor,
 } from "./lib/api";
+import { mensagemErroAtribuicao } from "./lib/atribuicoes";
 
-// O cadastro de professor agora acontece sempre pelo RH (ficha do colaborador
-// -> "Dar acesso de professor" / "Vincular às turmas"), que chega aqui com
-// professorPreSelecionado ja preenchido. Esta tela passa a servir so para
-// GERENCIAR vinculos ja criados (vincular a mais turmas, listar, desvincular).
+// Atribuições canônicas professor–turma–disciplina (SC-004). O cadastro do
+// professor continua pelo RH (ficha do colaborador -> "Dar acesso de professor" /
+// "Vincular às turmas"), que chega aqui com professorPreSelecionado preenchido.
+// Criar e revogar passam pelas RPCs create/revoke_teacher_assignment, que validam
+// gestão, escola, curso e estado ativo no banco; a tela só orienta.
 export default function VinculosProfessorTurma({ T, toast, professorPreSelecionado }) {
-  const [vinculos, setVinculos] = useState(null);
+  const [atribuicoes, setAtribuicoes] = useState(null);
   const [erro, setErro] = useState("");
   const [professores, setProfessores] = useState([]);
   const [turmas, setTurmas] = useState([]);
+  const [disciplinas, setDisciplinas] = useState([]);
   const [professorId, setProfessorId] = useState("");
   const [turmaId, setTurmaId] = useState("");
-  const [vinculando, setVinculando] = useState(false);
-  const [removendoId, setRemovendoId] = useState(null);
-  const [meVinculando, setMeVinculando] = useState(false);
+  const [disciplinaId, setDisciplinaId] = useState("");
+  const [atribuindo, setAtribuindo] = useState(false);
+  const [revogandoId, setRevogandoId] = useState(null);
 
   const corLine = T?.line || "#DDE5E1";
   const corMuted = T?.muted || "#5C6E67";
@@ -29,12 +32,12 @@ export default function VinculosProfessorTurma({ T, toast, professorPreSeleciona
   const carregar = useCallback(async () => {
     try {
       setErro("");
-      const data = await listarVinculosProfessorTurma();
-      setVinculos(data);
+      const data = await listarAtribuicoesProfessor();
+      setAtribuicoes(data);
     } catch (e) {
       console.error(e);
-      setErro("Não foi possível carregar os vínculos.");
-      setVinculos([]);
+      setErro("Não foi possível carregar as atribuições.");
+      setAtribuicoes([]);
     }
   }, []);
 
@@ -60,79 +63,75 @@ export default function VinculosProfessorTurma({ T, toast, professorPreSeleciona
     }
   }, [professorPreSelecionado]);
 
-  const vincular = async () => {
-    if (!professorId || !turmaId) { toast?.("Selecione o professor e a turma."); return; }
-    setVinculando(true);
+  // A disciplina precisa ser do curso da turma escolhida.
+  useEffect(() => {
+    setDisciplinaId("");
+    const turma = turmas.find((t) => String(t.id) === String(turmaId));
+    if (!turma?.curso_id) { setDisciplinas([]); return; }
+    let ativo = true;
+    listarDisciplinasDoCurso(turma.curso_id)
+      .then((lista) => { if (ativo) setDisciplinas(lista); })
+      .catch((e) => { console.error(e); if (ativo) setDisciplinas([]); });
+    return () => { ativo = false; };
+  }, [turmaId, turmas]);
+
+  const atribuir = async () => {
+    if (!professorId || !turmaId || !disciplinaId) { toast?.("Selecione o professor, a turma e a disciplina."); return; }
+    setAtribuindo(true);
     try {
-      await vincularProfessorTurma(professorId, turmaId);
-      toast?.("Vínculo criado ✓");
-      setProfessorId(""); setTurmaId("");
+      await criarAtribuicaoProfessor({ professorId, turmaId, disciplinaId });
+      toast?.("Atribuição criada ✓");
+      setProfessorId(""); setTurmaId(""); setDisciplinaId("");
       await carregar();
     } catch (e) {
       console.error(e);
-      toast?.("Erro ao criar vínculo");
+      toast?.(mensagemErroAtribuicao(e));
     } finally {
-      setVinculando(false);
+      setAtribuindo(false);
     }
   };
 
-  const remover = async (vinculo) => {
-    if (!window.confirm(`Remover o vínculo de ${vinculo.professor?.nome ?? "professor"} com ${vinculo.turma?.nome ?? "turma"}?`)) return;
-    setRemovendoId(vinculo.id);
+  const revogar = async (a) => {
+    const descricao = `${a.professor?.nome ?? "professor"} — ${a.turma?.nome ?? "turma"} / ${a.disciplina?.nome ?? "disciplina"}`;
+    if (!window.confirm(`Revogar a atribuição de ${descricao}? O histórico é mantido e o professor perde o acesso a esta turma e disciplina.`)) return;
+    setRevogandoId(a.id);
     try {
-      await desvincularProfessorTurma(vinculo.id);
-      toast?.("Vínculo removido");
+      await revogarAtribuicaoProfessor(a.id);
+      toast?.("Atribuição revogada");
       await carregar();
     } catch (e) {
       console.error(e);
-      toast?.("Erro ao remover vínculo");
-    } finally {
-      setRemovendoId(null);
-    }
-  };
-
-  // Atalho de teste: o gestor logado se vincula como professor da turma selecionada,
-  // para poder acessar as telas de professor (Materiais/Agenda/Chamada) sem depender
-  // de um cadastro de professor separado.
-  const meVincular = async () => {
-    if (!turmaId) { toast?.("Selecione uma turma."); return; }
-    if (!perfil?.id) return;
-    setMeVinculando(true);
-    try {
-      await vincularProfessorTurma(perfil.id, turmaId);
-      toast?.("Você agora está vinculado como professor dessa turma ✓");
+      toast?.(mensagemErroAtribuicao(e));
       await carregar();
-    } catch (e) {
-      console.error(e);
-      toast?.("Erro ao vincular você como professor da turma");
     } finally {
-      setMeVinculando(false);
+      setRevogandoId(null);
     }
   };
 
   const box = { background: T?.card || "#fff", borderRadius: 14, border: `1px solid ${corLine}`, padding: 16, marginTop: 16 };
   const rotulo = { display: "block", fontSize: 12, fontWeight: 700, color: corMuted, marginBottom: 4 };
   const campo = { width: "100%", padding: "8px 10px", borderRadius: 8, border: `1px solid ${corLine}`, fontSize: 13, boxSizing: "border-box" };
+  const podeAtribuir = professorId && turmaId && disciplinaId && !atribuindo;
 
   return (
     <div style={box}>
       <div style={{ fontSize: 15, fontWeight: 800, color: corInk, display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
-        <Link2 size={18} color={corForest} /> Vínculo professor ↔ turma
+        <Link2 size={18} color={corForest} /> Atribuição professor ↔ turma ↔ disciplina
       </div>
 
       {professores.length === 0 && (
         <div style={{ marginBottom: 12, padding: 10, borderRadius: 10, background: "#FFF5E3", color: T?.amber || "#E9A13B", fontSize: 13 }}>
-          Nenhum usuário com perfil "professor" cadastrado ainda. Vá até a aba <strong>RH</strong>, abra a ficha do colaborador e use o botão "Dar acesso de professor" (ou vincule-se você mesmo abaixo, para testes).
+          Nenhum professor ativo cadastrado ainda. Vá até a aba <strong>RH</strong>, abra a ficha do colaborador e use o botão "Dar acesso de professor".
         </div>
       )}
 
       {professorPreSelecionado?.usuario_id && (
         <div style={{ marginBottom: 12, padding: 10, borderRadius: 10, background: "#EAF6F0", color: corForest, fontSize: 13, fontWeight: 600 }}>
-          Professor pré-selecionado: {professorPreSelecionado.nome}. Escolha a turma abaixo e clique em Vincular.
+          Professor pré-selecionado: {professorPreSelecionado.nome}. Escolha a turma e a disciplina abaixo e clique em Atribuir.
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr auto", gap: 10, alignItems: "end" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr auto", gap: 10, alignItems: "end" }}>
         <div>
           <label style={rotulo}>Professor</label>
           <select style={campo} value={professorId} onChange={(e) => setProfessorId(e.target.value)} disabled={professores.length === 0}>
@@ -151,23 +150,20 @@ export default function VinculosProfessorTurma({ T, toast, professorPreSeleciona
             ))}
           </select>
         </div>
-        <button onClick={vincular} disabled={vinculando || professores.length === 0 || turmas.length === 0}
-          style={{ background: corForest, color: "#fff", border: "none", borderRadius: 10, padding: "8px 16px", fontSize: 13, fontWeight: 700, cursor: vinculando ? "not-allowed" : "pointer" }}>
-          {vinculando ? "Vinculando..." : "Vincular"}
+        <div>
+          <label style={rotulo}>Disciplina</label>
+          <select style={campo} value={disciplinaId} onChange={(e) => setDisciplinaId(e.target.value)} disabled={!turmaId || disciplinas.length === 0}>
+            <option value="">{turmaId && disciplinas.length === 0 ? "Curso sem disciplinas" : "Selecione..."}</option>
+            {disciplinas.map((d) => (
+              <option key={d.id} value={d.id}>{d.nome}</option>
+            ))}
+          </select>
+        </div>
+        <button onClick={atribuir} disabled={!podeAtribuir}
+          style={{ background: corForest, color: "#fff", border: "none", borderRadius: 10, padding: "8px 16px", fontSize: 13, fontWeight: 700, cursor: podeAtribuir ? "pointer" : "not-allowed", opacity: podeAtribuir ? 1 : 0.6 }}>
+          {atribuindo ? "Atribuindo..." : "Atribuir"}
         </button>
       </div>
-
-      {perfil?.id && (
-        <div style={{ marginTop: 10 }}>
-          <button onClick={meVincular} disabled={meVinculando || !turmaId}
-            style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: `1px solid ${corLine}`, color: corInk, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700, cursor: (meVinculando || !turmaId) ? "not-allowed" : "pointer" }}>
-            <UserCog size={13} /> {meVinculando ? "Vinculando..." : "Me vincular como professor desta turma"}
-          </button>
-          <div style={{ fontSize: 11, color: corMuted, marginTop: 4 }}>
-            Selecione a turma acima e use este botão para testar rapidamente as telas de professor com sua própria conta de gestor.
-          </div>
-        </div>
-      )}
 
       <div style={{ marginTop: 16 }}>
         {erro ? (
@@ -177,22 +173,22 @@ export default function VinculosProfessorTurma({ T, toast, professorPreSeleciona
               <RefreshCw size={14} /> Tentar de novo
             </button>
           </div>
-        ) : vinculos === null ? (
+        ) : atribuicoes === null ? (
           <div style={{ display: "flex", alignItems: "center", gap: 8, color: corMuted, fontSize: 13 }}>
-            <Loader2 size={16} className="kl-spin" /> Carregando vínculos...
+            <Loader2 size={16} className="kl-spin" /> Carregando atribuições...
           </div>
-        ) : vinculos.length === 0 ? (
-          <div style={{ color: corMuted, fontSize: 13 }}>Nenhum vínculo cadastrado ainda.</div>
+        ) : atribuicoes.length === 0 ? (
+          <div style={{ color: corMuted, fontSize: 13 }}>Nenhuma atribuição ativa.</div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            {vinculos.map((v) => (
-              <div key={v.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 12px", border: `1px solid ${corLine}`, borderRadius: 10, flexWrap: "wrap" }}>
+            {atribuicoes.map((a) => (
+              <div key={a.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 12px", border: `1px solid ${corLine}`, borderRadius: 10, flexWrap: "wrap" }}>
                 <div style={{ fontSize: 13, color: corInk }}>
-                  <strong>{v.professor?.nome ?? "Professor"}</strong> → {v.turma?.nome ?? "Turma"}
+                  <strong>{a.professor?.nome ?? "Professor"}</strong> → {a.turma?.nome ?? "Turma"} / {a.disciplina?.nome ?? "Disciplina"}
                 </div>
-                <button onClick={() => remover(v)} disabled={removendoId === v.id}
-                  style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: `1px solid ${corDanger}`, color: corDanger, borderRadius: 10, padding: "5px 10px", fontSize: 12, fontWeight: 700, cursor: removendoId === v.id ? "not-allowed" : "pointer" }}>
-                  <Trash2 size={13} /> Remover
+                <button onClick={() => revogar(a)} disabled={revogandoId === a.id}
+                  style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: `1px solid ${corDanger}`, color: corDanger, borderRadius: 10, padding: "5px 10px", fontSize: 12, fontWeight: 700, cursor: revogandoId === a.id ? "not-allowed" : "pointer" }}>
+                  <Ban size={13} /> {revogandoId === a.id ? "Revogando..." : "Revogar"}
                 </button>
               </div>
             ))}

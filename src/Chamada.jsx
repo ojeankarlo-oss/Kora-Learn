@@ -7,6 +7,7 @@ import {
   minhasTurmasParaChamada, criarRegistroAula, alunosDaTurma,
   lancarPresencas, historicoAulasTurma,
 } from "./lib/api";
+import { rotuloOpcao } from "./lib/atribuicoes";
 
 const AMBIENTES_SUGERIDOS = ["Sala de aula", "Quadra", "Laboratório", "Online", "Externo"];
 
@@ -41,7 +42,7 @@ function resumoPresencas(presencas) {
 export default function Chamada({ toast, T }) {
   const [turmas, setTurmas] = useState(null);
   const [turmasErro, setTurmasErro] = useState("");
-  const [turmaId, setTurmaId] = useState("");
+  const [opcaoId, setOpcaoId] = useState("");
   const [dataAula, setDataAula] = useState(hojeISO());
   const [tipo, setTipo] = useState("sincrona");
   const [ambiente, setAmbiente] = useState("");
@@ -93,9 +94,11 @@ export default function Chamada({ toast, T }) {
     }
   }, []);
 
-  useEffect(() => { carregarHistorico(turmaId); }, [turmaId, carregarHistorico]);
+  // Cada opção é uma turma+disciplina; para professor vem da atribuição canônica.
+  const turmaSelecionada = (turmas || []).find((t) => String(t.opcaoId) === String(opcaoId));
+  const turmaId = turmaSelecionada?.turmaId ?? "";
 
-  const turmaSelecionada = (turmas || []).find((t) => String(t.id) === String(turmaId));
+  useEffect(() => { carregarHistorico(turmaId); }, [turmaId, carregarHistorico]);
 
   const iniciarChamada = async () => {
     if (!turmaId) { toast?.("Selecione uma turma."); return; }
@@ -120,7 +123,7 @@ export default function Chamada({ toast, T }) {
       setPresencasPorAluno(inicial);
     } catch (e) {
       console.error(e);
-      toast?.("Erro ao iniciar a chamada. Verifique se a turma possui disciplina vinculada.");
+      toast?.("Erro ao iniciar a chamada. Verifique se a turma e a disciplina estão atribuídas a você.");
       setAlunosErro("Não foi possível carregar os alunos da turma.");
     } finally {
       setIniciando(false);
@@ -186,16 +189,16 @@ export default function Chamada({ toast, T }) {
             <Loader2 size={16} className="kl-spin" /> Carregando turmas...
           </div>
         ) : turmas.length === 0 ? (
-          <div style={{ color: corMuted, fontSize: 13 }}>Nenhuma turma disponível para lançar chamada.</div>
+          <div style={{ color: corMuted, fontSize: 13 }}>Nenhuma turma disponível para lançar chamada. Se você é professor, peça à gestão da escola para atribuir sua turma e disciplina.</div>
         ) : (
           <>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
               <div>
                 <label style={rotulo}>Turma</label>
-                <select style={campo} value={turmaId} onChange={(e) => { setTurmaId(e.target.value); setRegistroAtual(null); setAlunos(null); }} disabled={!!registroAtual}>
+                <select style={campo} value={opcaoId} onChange={(e) => { setOpcaoId(e.target.value); setRegistroAtual(null); setAlunos(null); }} disabled={!!registroAtual}>
                   <option value="">Selecione...</option>
                   {turmas.map((t) => (
-                    <option key={t.id} value={t.id}>{t.nome}</option>
+                    <option key={t.opcaoId} value={t.opcaoId}>{rotuloOpcao(t)}</option>
                   ))}
                 </select>
               </div>
