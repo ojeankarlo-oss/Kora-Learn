@@ -148,7 +148,11 @@ jobs:
           failclosed_status=$?
           set -e
           printf '%s\n' "$failclosed"
-          if [[ $failclosed_status -eq 0 || "$failclosed" != *'KORA 052 P1 FAIL: least-privilege table ACL still open: qa_acl052_p1_holder:titulos:TRUNCATE'* ]]; then
+          # The holder's grant must be reported; on Supabase (INHERIT roles) the
+          # inherited authenticated:titulos:TRUNCATE entry is reported as well.
+          if [[ $failclosed_status -eq 0 \
+                || "$failclosed" != *'KORA 052 P1 FAIL: least-privilege table ACL still open: '* \
+                || "$failclosed" != *'qa_acl052_p1_holder:titulos:TRUNCATE'* ]]; then
             echo 'ACL052_FAIL_CLOSED_SELFTEST: FAIL'
             exit 1
           fi

@@ -38,7 +38,7 @@ assert.equal(wfRest,git('show',workflowBase+':'+wfPath).replaceAll('\r\n','\n'))
 assert(wf.indexOf(aclStep)<wf.indexOf('      - name: Validate and replay canonical migrations\n'));
 for(const token of ['CREATE DATABASE $db TEMPLATE kora_ci','tests/security/sql/acl052_snapshot.sql',
   'tests/security/sql/acl052_qa.sql','tests/security/sql/acl052_failclosed_selftest.sql',
-  "KORA 052 P1 FAIL: least-privilege table ACL still open: qa_acl052_p1_holder:titulos:TRUNCATE",
+  "KORA 052 P1 FAIL: least-privilege table ACL still open: ","qa_acl052_p1_holder:titulos:TRUNCATE",
   'ACL052_FAIL_CLOSED_ROLLBACK_CLEAN','ACL052_CLEANUP: FAIL'])assert(aclStep.includes(token),token);
 assert.equal(aclStep.split('-f supabase/migrations/'+acl052).length,3,'052 must be applied twice (idempotency)');
 for(const step of [aclStep,staticStep]){
