@@ -137,5 +137,10 @@ fi
 node "$SCRIPT_DIR/seed-auth.mjs"
 psql "$KORA_STG_DB_URL" -v ON_ERROR_STOP=1 -At -f "$STG_DIR/fixtures/academic_seed.sql" \
   | tee "$WORK/seed-output.txt" | grep -E '^KORA_STG_FIXTURE_CHECKSUM\|' > "$WORK/checksum.txt"
+# STAGING-SC004-01: seed complementar do SC-004 (prefixos próprios; não altera o checksum acadêmico).
+psql "$KORA_STG_DB_URL" -v ON_ERROR_STOP=1 -At -f "$STG_DIR/fixtures/sc004_seed.sql" \
+  | tee "$WORK/sc004-seed-output.txt" | grep -E '^KORA_STG_SC004_SEED\|' > "$WORK/sc004-checksum.txt" \
+  || { echo "KORA-STG PROVISION ABORT: seed SC-004 falhou"; exit 1; }
 echo "KORA-STG PROVISION: OK ($(cat "$WORK/checksum.txt"))"
+echo "KORA-STG PROVISION SC004: OK ($(cat "$WORK/sc004-checksum.txt"))"
 echo "Estado local (contém chaves LOCAIS do stack; não publicar): $STATE"

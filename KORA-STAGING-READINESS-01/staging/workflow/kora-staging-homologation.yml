@@ -1,5 +1,7 @@
 # KORA-STAGING-PROVISIONING-02 — candidato de workflow (base: KORA-STAGING-READINESS-01,
 # ZIP sha256 d6e0d25f3ba616f6a8c832b5db4bca7c1e20f3cfbdcc92f8a879a84c886003a1).
+# STAGING-SC004-01: rebaseado na main a0bd364 (migrations 001-052, SC-004 + Issue #13);
+# acrescenta seed SC-004, jornadas SC-004 por API e por UI e um veredito SC-004 próprio.
 # Ativo SOMENTE em branches staging/homologation-**; nunca em main; nunca abre PR.
 # Não usa secrets do repositório, não tem permissão de Pages/deploy. Stack Supabase
 # 100% efêmero dentro do runner. Repositório PÚBLICO: logs e artefatos são públicos —
@@ -31,10 +33,9 @@ jobs:
       # jobs.<id>.env (run 45039098280). provision.sh/cleanup.sh usam $RUNNER_TEMP/kora-stg
       # e provision.sh exporta KORA_STG_WORKDIR via GITHUB_ENV para os passos seguintes.
       KORA_STG_REPORT_DIR: ${{ github.workspace }}/KORA-STAGING-READINESS-01/staging/reports
-      # Identidade da execução. Baseline = migrations canônicas 001..040, sem candidato.
-      # A execução candidata (fase 4) usa OUTRO branch e define KORA_STG_CANDIDATE_*.
-      KORA_STG_RUN_LABEL: baseline-040
-      KORA_STG_EXPECT_LAST_MIGRATION: '040'
+      # Identidade da execução. STAGING-SC004-01 = migrations canônicas 001..052, sem candidato.
+      KORA_STG_RUN_LABEL: sc004-052
+      KORA_STG_EXPECT_LAST_MIGRATION: '052'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,9 +47,8 @@ jobs:
           [[ "$GITHUB_REF" == refs/heads/staging/homologation-* ]] || { echo "ref não autorizado: $GITHUB_REF"; exit 1; }
           echo "run_label=$KORA_STG_RUN_LABEL sha=$GITHUB_SHA ref=$GITHUB_REF"
           ls supabase/migrations | tail -3
-          if [[ -z "${KORA_STG_CANDIDATE_MIGRATION:-}" ]] && ls supabase/migrations | grep -q '^041_'; then
-            echo "baseline contém 041 no diretório canônico"; exit 1
-          fi
+          last=$(ls supabase/migrations | grep -E '^[0-9]{3}_' | sort | tail -1)
+          [[ "${last%%_*}" == "$KORA_STG_EXPECT_LAST_MIGRATION" ]] || { echo "última migration $last != $KORA_STG_EXPECT_LAST_MIGRATION"; exit 1; }
 
       # PROVISIONING-04: run 45187500465 falhou com EADDRINUSE no bind() do dockerd (54322),
       # porta dentro da faixa efêmera do Linux. Reserva 54320-54329 contra atribuição automática
@@ -101,7 +101,24 @@ jobs:
           npx playwright install --with-deps chromium
           (cd "$GITHUB_WORKSPACE" && npx vite preview --outDir "$RUNNER_TEMP/kora-stg-dist" --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/preview.log" 2>&1 &)
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:4173/Kora-Learn/ >/dev/null && break; sleep 1; done
-          KORA_STG_E2E_JUNIT="$KORA_STG_REPORT_DIR/junit-e2e.xml" npx playwright test --config playwright.config.mjs
+          KORA_STG_E2E_JUNIT="$KORA_STG_REPORT_DIR/junit-e2e.xml" npx playwright test --config playwright.config.mjs school-session.spec.mjs
+
+      # STAGING-SC004-01: jornadas SC-004 pela API real (GoTrue + PostgREST) e QA SQL da Issue #13.
+      - name: SC-004 journeys via real API + Issue 13 SQL QA
+        id: sc004api
+        continue-on-error: true
+        run: bash "$STG/scripts/verify.sh" sc004
+
+      - name: SC-004 UI journeys (Playwright, same local stack)
+        id: sc004e2e
+        continue-on-error: true
+        run: |
+          cd "$STG/e2e"
+          if ! curl -sf http://127.0.0.1:4173/Kora-Learn/ >/dev/null; then
+            (cd "$GITHUB_WORKSPACE" && npx vite preview --outDir "$RUNNER_TEMP/kora-stg-dist" --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/preview-sc004.log" 2>&1 &)
+            for i in $(seq 1 30); do curl -sf http://127.0.0.1:4173/Kora-Learn/ >/dev/null && break; sleep 1; done
+          fi
+          KORA_STG_E2E_JUNIT="$KORA_STG_REPORT_DIR/junit-e2e-sc004.xml" npx playwright test --config playwright.config.mjs sc004/
 
       - name: Recovery - restart Postgres and re-verify persistence
         id: restart
@@ -159,9 +176,19 @@ jobs:
           R_REPROVISION: ${{ steps.reprovision.outcome }}
           R_SQL: ${{ steps.sql.outcome }}
           R_REDACT: ${{ steps.redact.outcome }}
+          R_SC004_API: ${{ steps.sc004api.outcome }}
+          R_SC004_E2E: ${{ steps.sc004e2e.outcome }}
         run: |
           fail=0
-          for v in R_API R_BUILD R_E2E R_RESTART R_REPROVISION R_SQL R_REDACT; do
+          # Veredito SC-004 isolado (não substitui o gate completo abaixo).
+          sc004=0
+          for v in R_BUILD R_SC004_API R_SC004_E2E R_REDACT; do
+            echo "$v=${!v}"
+            [[ "${!v}" == "success" ]] || sc004=1
+          done
+          if (( sc004 )); then echo "KORA STAGING SC-004 FUNCTIONAL [$KORA_STG_RUN_LABEL]: BLOCKED"
+          else echo "KORA STAGING SC-004 FUNCTIONAL [$KORA_STG_RUN_LABEL]: PASS (ainda requer auditoria independente)"; fi
+          for v in R_API R_BUILD R_E2E R_RESTART R_REPROVISION R_SQL R_REDACT R_SC004_API R_SC004_E2E; do
             echo "$v=${!v}"
             [[ "${!v}" == "success" ]] || fail=1
           done

@@ -6,6 +6,8 @@
 # Uso: verify.sh api        -> suítes 01..10 (API real: GoTrue + PostgREST + Storage)
 #      verify.sh postrestart-> verificação de persistência após reinício do Postgres
 #      verify.sh sql        -> suítes SQL versionadas do repo (auth SIMULADA por jwt claim)
+#      verify.sh sc004      -> STAGING-SC004-01: jornadas SC-004 pela API real (tests/sc004)
+#                              + QA SQL da Issue #13 no Postgres do stack Supabase
 set -uo pipefail
 PHASE="${1:-api}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,6 +56,18 @@ case "$PHASE" in
         run_suite "sql-candidate-qa" psql "$KORA_STG_DB_URL" -v ON_ERROR_STOP=1 -q -f "$KORA_STG_CANDIDATE_SQL_QA"
       fi
     fi
+    ;;
+  sc004)
+    # Uma execução por stack: cria e revoga profA1 -> Turma A1 / Português A.
+    for f in "$STG_DIR"/tests/sc004/[0-9][0-9]-*.test.mjs; do
+      id="sc004-$(basename "$f" .test.mjs)"
+      run_suite "$id" node --test --test-concurrency=1 \
+        --test-reporter=spec --test-reporter-destination=stdout \
+        --test-reporter=junit --test-reporter-destination="$OUT/junit-$id.xml" "$f"
+    done
+    # QA SQL da Issue #13 (fixtures próprias *.invalid, transação revertida e verificada).
+    run_suite "sc004-sql-ui-assignment-flow" psql "$KORA_STG_DB_URL" -v ON_ERROR_STOP=1 -q \
+      -f "$REPO_ROOT/tests/school/sql/sc004_ui_assignment_flow_qa.sql"
     ;;
   *) echo "fase desconhecida: $PHASE"; exit 2 ;;
 esac

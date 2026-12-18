@@ -155,9 +155,33 @@ for (const m of testSrc.matchAll(/\.from\("([a-z_]+)"\)\.(?:insert|update)\(\{([
   const missing = keys.filter((k) => !columns.get(m[1]).has(k));
   if (missing.length) check(`SCHEMA test-cols ${m[1]}`, false, missing.join(","));
 }
-for (const m of testSrc.matchAll(/\.from\("([a-z_]+)"\)\.select\("([^"]*)"\)/g)) {
+// STAGING-SC004-01: entende `*` e embeds PostgREST `alias:tabela(colunas)` / `tabela(colunas)`,
+// validando recursivamente as colunas da tabela embutida (mais estrito que o split simples).
+function splitTop(sel) {
+  const out = []; let depth = 0, cur = "";
+  for (const ch of sel) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (ch === "," && depth === 0) { out.push(cur.trim()); cur = ""; } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function missingInSelect(table, sel) {
+  const missing = [];
+  for (const item of splitTop(sel)) {
+    if (item === "*") continue;
+    const emb = item.match(/^(?:[a-z_]+:)?([a-z_]+)(?:!\w+)?\((.*)\)$/s);
+    if (emb) {
+      if (!columns.has(emb[1])) { missing.push(`${item} (tabela ${emb[1]} inexistente)`); continue; }
+      missing.push(...missingInSelect(emb[1], emb[2]).map((c) => `${emb[1]}.${c}`));
+    } else if (!columns.get(table).has(item)) missing.push(item);
+  }
+  return missing;
+}
+for (const m of testSrc.matchAll(/\.from\("([a-z_]+)"\)\s*\.select\("([^"]*)"\)/g)) {
   if (!columns.has(m[1])) continue;
-  const missing = m[2].split(",").map((s) => s.trim()).filter((c) => c && !columns.get(m[1]).has(c));
+  const missing = missingInSelect(m[1], m[2]);
   if (missing.length) check(`SCHEMA test-select ${m[1]}`, false, missing.join(","));
 }
 // 4d. RPCs usados existem

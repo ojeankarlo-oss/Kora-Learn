@@ -81,5 +81,19 @@
   },
   "notMapped": {
     "trabalhosEscolares": "Não há tabela de atividades/trabalhos/entregas no main e84ea01. 'Entregas' de avaliação = avaliacao_tentativas/avaliacao_respostas. Trabalhos Escolares (protótipo offline TASKS) NÃO TESTÁVEL nesta infraestrutura."
+  },
+  "sc004": {
+    "_comment": "STAGING-SC004-01: aplicado por fixtures/sc004_seed.sql após academic_seed.sql (prefixos ab/ac/ad; não altera o checksum acadêmico). profA1 começa SEM atribuição canônica (só vínculo legado).",
+    "disciplinas": { "A_port": { "id": "ac000000-0000-4000-8000-000000000001", "tenant": "A", "curso": "A", "nome": "Português Sintética A" } },
+    "turmas": { "A3": { "id": "ad000000-0000-4000-8000-000000000001", "tenant": "A", "curso": "A", "nome": "Turma A3 sem alunos" } },
+    "atribuicoes": {
+      "profA2_A2_mat": { "id": "ab000000-0000-4000-8000-000000000001", "user": "profA2", "turma": "A2", "disciplina": "A" },
+      "profA2_A3_mat": { "id": "ab000000-0000-4000-8000-000000000002", "user": "profA2", "turma": "A3", "disciplina": "A" },
+      "profB1_B1_mat": { "id": "ab000000-0000-4000-8000-000000000003", "user": "profB1", "turma": "B1", "disciplina": "B" }
+    },
+    "jornadas": {
+      "api": "tests/sc004/11-sc004-journeys.test.mjs cria e revoga profA1 -> Turma A1 / Português A",
+      "ui": "e2e/sc004/sc004-journeys.spec.mjs cria e revoga profA1 -> Turma A1 / Matemática A"
+    }
   }
 }
