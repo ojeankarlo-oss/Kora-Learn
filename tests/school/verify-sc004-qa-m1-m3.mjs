@@ -1,0 +1,118 @@
+// Static freeze/security-boundary checks only; no SQL, Docker or runtime execution.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
+const base='508b00e19326f176d3c92df5d6341fdafd27fb2d';
+const git=(...args)=>execFileSync('git',args,{encoding:'utf8'});
+const read=p=>fs.readFileSync(p,'utf8').replaceAll('\r\n','\n');
+const original=p=>git('show',base+':'+p).replaceAll('\r\n','\n');
+const sqlPath='tests/school/sql/sc004_trigger_acl_qa.sql';
+const sql=read(sqlPath), before=original(sqlPath);
+// Rebaseline 2026-12-18 (docs/audits/SC004-R58-QA-M1-M3.md): the former blanket
+// freeze of migrations, inventory and workflows against base is replaced by exact,
+// reviewed deltas. A/B and C/D stay byte-identical to base.
+assert.equal(git('diff','--name-only',base,'--',
+  'tests/school/sql/sc004_ab_qa.sql','tests/school/sql/sc004_cd_mutation_qa.sql').trim(),'');
+// Migrations 001-051 unchanged; the only delta since base is the new 052.
+const acl052='052_kora_platform_least_privilege_table_acl.sql';
+assert.equal(git('diff','--name-status',base,'--','supabase/migrations').trim(),
+  'A\tsupabase/migrations/'+acl052);
+const inventoryPath='tests/school/sc004-r58-migrations.txt';
+assert.equal(read(inventoryPath),original(inventoryPath)+acl052+'\n');
+// Workflows are frozen at the independently audited PR #10 HEAD; only the two
+// reviewed 052 steps may be added, and nothing else may change.
+const workflowBase='95c3d8f932a72131a6ad52f4f08e5d229a708a7b';
+const wfPath='.github/workflows/kora-payments-ci.yml';
+assert.equal(git('diff','--name-only',workflowBase,'--','.github/workflows').trim(),wfPath);
+const cutStep=(src,name)=>{
+  const start=src.indexOf('      - name: '+name+'\n');
+  assert(start>=0 && src.indexOf('      - name: '+name+'\n',start+1)<0,'workflow step '+name);
+  const end=src.indexOf('\n      - name: ',start+1);
+  assert(end>start,'workflow step end '+name);
+  return [src.slice(0,start)+src.slice(end+1),src.slice(start,end+1)];
+};
+const wf=read(wfPath);
+const [wfWithoutAcl,aclStep]=cutStep(wf,'Prove least-privilege table ACL (migration 052, R54 61/62)');
+const [wfRest,staticStep]=cutStep(wfWithoutAcl,'Run static SC-004 and ACL 052 verifiers');
+assert.equal(wfRest,git('show',workflowBase+':'+wfPath).replaceAll('\r\n','\n'));
+assert(wf.indexOf(aclStep)<wf.indexOf('      - name: Validate and replay canonical migrations\n'));
+for(const token of ['CREATE DATABASE $db TEMPLATE kora_ci','tests/security/sql/acl052_snapshot.sql',
+  'tests/security/sql/acl052_qa.sql','tests/security/sql/acl052_failclosed_selftest.sql',
+  "KORA 052 P1 FAIL: least-privilege table ACL still open: ","qa_acl052_p1_holder:titulos:TRUNCATE",
+  'ACL052_FAIL_CLOSED_ROLLBACK_CLEAN','ACL052_CLEANUP: FAIL'])assert(aclStep.includes(token),token);
+assert.equal(aclStep.split('-f supabase/migrations/'+acl052).length,3,'052 must be applied twice (idempotency)');
+for(const step of [aclStep,staticStep]){
+  assert(!/\|\|\s*(true|:)\b|continue-on-error|exit 0/.test(step),'052 steps must not swallow failures');
+}
+assert(/^          set -euo pipefail$/m.test(aclStep));
+for(const line of ['psql -v ON_ERROR_STOP=1 -f tests/security/sql/acl052_snapshot.sql',
+  'psql -v ON_ERROR_STOP=1 -f tests/security/sql/acl052_qa.sql',
+  'failclosed=$(psql -v ON_ERROR_STOP=1 -f tests/security/sql/acl052_failclosed_selftest.sql 2>&1)'])
+  assert(aclStep.split('\n').some(l=>l.trim()===line),line);
+assert.equal(staticStep.split('\n').filter(l=>l.trim().startsWith('node ')).length,4);
+for(const v of ['verify-sc004-r58.mjs','verify-sc004-auth-acl.mjs','verify-sc004-qa-m1-m3.mjs'])
+  assert(staticStep.includes('node tests/school/'+v),v);
+assert(staticStep.includes('node tests/security/verify-acl052.mjs'));
+// The runner freeze admits only the reviewed socket-to-loopback readiness delta
+// and the 50 -> 51 canonical inventory count introduced with 052.
+const runnerPath='tests/school/run-sc004-r58.sh';
+const oldReady='pg_isready -U supabase_admin -d kora_ci';
+const tcpReady='pg_isready -h 127.0.0.1 -p 5432 -U supabase_admin -d kora_ci';
+const oldCount="[[ ${#migrations[@]} == 50 && ${#expected_migrations[@]} == 50 ]] || {\n  echo 'BLOCKED: expected 49 historical migrations plus SC004 ACL migration 051' >&2; exit 2;";
+const newCount="[[ ${#migrations[@]} == 51 && ${#expected_migrations[@]} == 51 ]] || {\n  echo 'BLOCKED: expected 50 historical migrations plus least-privilege ACL migration 052' >&2; exit 2;";
+assert.equal(original(runnerPath).split(oldReady).length,2);
+assert.equal(original(runnerPath).split(oldCount).length,2);
+assert.equal(read(runnerPath),original(runnerPath).replace(oldReady,tcpReady).replace(oldCount,newCount));
+const cd=read('tests/school/sql/sc004_cd_mutation_qa.sql');
+assert.equal(cd,original('tests/school/sql/sc004_cd_mutation_qa.sql'));
+assert.equal([...cd.matchAll(/insert into qa_mutation_results values \('(M\d+)','KILLED'/g)].length,22);
+assert(cd.includes("qa_expect_result('M20-INVALID','INVALID')"));
+assert(!sql.includes('insert into qa_mutation_results'));
+const bindingStart=sql.indexOf('DO $binding$');
+const bindingEnd=sql.indexOf('$binding$;',bindingStart);
+assert(bindingStart>=0 && bindingEnd>bindingStart,'binding block must exist');
+const binding=sql.slice(bindingStart,bindingEnd);
+assert(binding.includes('EXECUTE FUNCTION public.%I()'));
+assert(binding.includes("failure_state='42501' AND failure_message='permission denied for function public.'||function_name"));
+assert(!/\b(?:LIKE|ILIKE|strpos)\b/i.test(binding),'binding must retain exact error comparison');
+const gate=source=>source.slice(source.indexOf('DO $gate$'));
+assert.equal(gate(sql),gate(before).replace('<>10','<>13'));
+// Two retained named-grant rows + one MEMBER reachability row; mutated FAIL
+// rolls back and the NOINHERIT self-test is archived outside qa_results.
+const named=sql.slice(sql.indexOf('-- R58 named-grant mutation'),sql.indexOf('-- Controlled fixture'));
+assert.equal((named.match(/GRANT EXECUTE ON FUNCTION/g)||[]).length,1);
+assert(named.includes('GRANT EXECUTE ON FUNCTION public.sc004_assignment_lifecycle() TO service_role;'));
+assert(named.includes("expected='DENY' AND observed='DENY' AND result='PASS'"));
+assert(named.includes("expected='DENY' AND observed='ALLOW' AND result='FAIL'"));
+assert(named.includes("has_function_privilege('public','public.sc004_assignment_lifecycle()','EXECUTE') IS DISTINCT FROM false"));
+assert(named.indexOf("SELECT * FROM qa_results WHERE id='R58-ACL-NAMED-GRANT-MUTATED'")<named.indexOf('ROLLBACK;'));
+assert(named.indexOf('ROLLBACK;')<named.indexOf("qa_probe_l4_execute('R58-ACL-NAMED-GRANT-ROLLBACK')"));
+assert(named.includes("EXISTS (SELECT 1 FROM qa_results WHERE id='R58-ACL-NAMED-GRANT-MUTATED')"));
+assert(sql.includes("pg_has_role(actor.oid,reachable.oid,'MEMBER')"));
+assert(sql.includes("pg_has_role(actor.oid,reachable.oid,'USAGE') AS immediately_inherited"));
+assert(sql.includes("has_function_privilege(reachable.oid,f.signature,'EXECUTE')"));
+const fixture=sql.slice(sql.indexOf('DO $noinherit$'),sql.indexOf('DROP TABLE qa_sc004_acl_probe.target;'));
+assert(fixture.includes('CREATE ROLE sc004_r58_qa_noinherit NOLOGIN NOINHERIT;'));
+assert(fixture.includes('GRANT sc004_r58_qa_executor TO sc004_r58_qa_noinherit;'));
+assert(fixture.includes("pg_has_role('sc004_r58_qa_noinherit','sc004_r58_qa_executor','MEMBER')"));
+assert(fixture.includes("NOT pg_has_role('sc004_r58_qa_noinherit','sc004_r58_qa_executor','USAGE')"));
+assert(fixture.includes("NOT has_function_privilege('sc004_r58_qa_noinherit'"));
+assert(fixture.includes("qa_archive_selftest('R58-ACL-NOINHERIT-SELFTEST','SET_ROLE_ONLY')"));
+assert(!/ALTER\s+(?:ROLE|FUNCTION)|TO\s+(?:postgres|anon|authenticated|service_role)\b/i.test(fixture));
+const setup=read('tests/school/configure-sc004-scram.sh');
+for(const line of ["qa_negative_auth AUTH_NO_PASSWORD '' 'no password supplied'",
+  "qa_negative_auth AUTH_WRONG_PASSWORD 'sc004-negative-not-a-real-secret' 'password authentication failed'"]) {
+  assert(original('tests/school/configure-sc004-scram.sh').includes(line));assert(setup.includes(line));
+}
+assert(!/^sleep 1$/m.test(setup));
+assert(setup.includes('qa_limit=10'));
+assert(setup.includes('qa_attempt<=qa_limit'));
+assert(setup.includes('"$qa_mode" == AUTH_NO_PASSWORD && "$qa_code" == 0'));
+assert(setup.includes('"$qa_attempt" -lt "$qa_limit"'));
+assert(setup.includes('PGCONNECT_TIMEOUT=5'));
+assert(!/(?:printf|echo)[^\n]*\$qa_output/.test(setup));
+assert(setup.includes('raw diagnostic suppressed'));
+console.log(JSON.stringify({result:'STATIC PASS',base,m1:'PASS/DENY -> FAIL/ALLOW -> PASS/DENY assertions prepared',
+  m2:'MEMBER vs USAGE and rolled-back QA-only NOINHERIT fixture',m3:'maximum 10 passwordless probes; only pre-reload success is retried',
+  retainedR58NormalRows:13,frozenCDMutationGroups:22,m20:'INVALID',runtime:'NOT RUN',blocker1:'FIXED (static); runtime NOT RUN',
+  rebaseline:{migrations:'001-051 unchanged; +'+acl052,workflowBase,runnerDeltas:['loopback readiness','50->51 inventory']}},null,2));
