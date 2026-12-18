@@ -349,6 +349,12 @@ jobs:
       - name: Run School cross-tenant academic integrity tests
         run: psql -v ON_ERROR_STOP=1 -f tests/school/sql/cross_tenant_academic_integrity_qa.sql
 
+      - name: Run SC-004 UI assignment flow tests (Issue 13)
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc004_ui_assignment_flow_qa.sql
+          node --test tests/school/sc004-ui-atribuicoes.test.mjs
+
       - name: Run SC-004 R5.8 homologated harness (isolated container)
         shell: bash
         run: |

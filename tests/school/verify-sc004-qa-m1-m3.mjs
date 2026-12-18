@@ -33,7 +33,9 @@ const cutStep=(src,name)=>{
 };
 const wf=read(wfPath);
 const [wfWithoutAcl,aclStep]=cutStep(wf,'Prove least-privilege table ACL (migration 052, R54 61/62)');
-const [wfRest,staticStep]=cutStep(wfWithoutAcl,'Run static SC-004 and ACL 052 verifiers');
+const [wfWithoutStatic,staticStep]=cutStep(wfWithoutAcl,'Run static SC-004 and ACL 052 verifiers');
+// Issue #13 (stacked on PR #10): one reviewed UI assignment flow step.
+const [wfRest,uiStep]=cutStep(wfWithoutStatic,'Run SC-004 UI assignment flow tests (Issue 13)');
 assert.equal(wfRest,git('show',workflowBase+':'+wfPath).replaceAll('\r\n','\n'));
 assert(wf.indexOf(aclStep)<wf.indexOf('      - name: Validate and replay canonical migrations\n'));
 for(const token of ['CREATE DATABASE $db TEMPLATE kora_ci','tests/security/sql/acl052_snapshot.sql',
@@ -41,7 +43,11 @@ for(const token of ['CREATE DATABASE $db TEMPLATE kora_ci','tests/security/sql/a
   "KORA 052 P1 FAIL: least-privilege table ACL still open: ","qa_acl052_p1_holder:titulos:TRUNCATE",
   'ACL052_FAIL_CLOSED_ROLLBACK_CLEAN','ACL052_CLEANUP: FAIL'])assert(aclStep.includes(token),token);
 assert.equal(aclStep.split('-f supabase/migrations/'+acl052).length,3,'052 must be applied twice (idempotency)');
-for(const step of [aclStep,staticStep]){
+assert(wf.indexOf(uiStep)>wf.indexOf('      - name: Validate and replay canonical migrations\n'));
+assert.equal(uiStep,'      - name: Run SC-004 UI assignment flow tests (Issue 13)\n        run: |\n          set -euo pipefail\n'
+  +'          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc004_ui_assignment_flow_qa.sql\n'
+  +'          node --test tests/school/sc004-ui-atribuicoes.test.mjs\n\n');
+for(const step of [aclStep,staticStep,uiStep]){
   assert(!/\|\|\s*(true|:)\b|continue-on-error|exit 0/.test(step),'052 steps must not swallow failures');
 }
 assert(/^          set -euo pipefail$/m.test(aclStep));
