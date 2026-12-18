@@ -44,6 +44,10 @@ async function abrirAtribuicoes(page) {
   await expect(page.getByText("Carregando atribuições...")).toHaveCount(0, { timeout: 20_000 });
 }
 
+// Select da Chamada = irmão do rótulo "Turma" (no GestorApp o 1º <select> da página é o
+// filtro "Unidade"; run 50410061846).
+const selectChamada = (page) => page.getByText("Turma", { exact: true }).locator("xpath=following-sibling::select[1]");
+
 async function selecionarPorPrefixo(select, prefixo) {
   const valor = await select.locator("option").evaluateAll((opts, p) =>
     (opts.find((o) => o.textContent.trim().startsWith(p)) || {}).value, prefixo);
@@ -85,7 +89,7 @@ test("UI-03/04 professor abre a Chamada, vê os alunos autorizados e recebe conf
   await login(page, "profA1");
   await page.getByRole("button").filter({ hasText: TURMA_A1 }).filter({ hasText: MAT_A }).click();
   await page.getByRole("button", { name: "Chamada" }).click();
-  await page.locator("select").first().selectOption({ label: OPCAO_A1_MAT });
+  await selectChamada(page).selectOption({ label: OPCAO_A1_MAT });
   const resposta = page.waitForResponse((r) => r.url().includes("/rest/v1/rpc/teacher_assignment_roster"));
   await page.getByRole("button", { name: /Iniciar chamada/ }).click();
   expect((await resposta).status(), "roster pela RPC canônica").toBe(200);
@@ -115,7 +119,7 @@ test("UI-10a falha de rede na roster gera mensagem de conexão, sem chamada inic
   await login(page, "profA1");
   await page.getByRole("button").filter({ hasText: TURMA_A1 }).filter({ hasText: MAT_A }).click();
   await page.getByRole("button", { name: "Chamada" }).click();
-  await page.locator("select").first().selectOption({ label: OPCAO_A1_MAT });
+  await selectChamada(page).selectOption({ label: OPCAO_A1_MAT });
   await page.route("**/rest/v1/rpc/teacher_assignment_roster**", (route) => route.abort("internetdisconnected"));
   await page.getByRole("button", { name: /Iniciar chamada/ }).click();
   await expect(page.getByText("Falha de conexão. Verifique a internet e tente novamente.")).toBeVisible({ timeout: 15_000 });
@@ -127,7 +131,7 @@ test("UI-10b turma sem alunos: mensagem adequada e nenhuma aula criada", async (
   await login(page, "profA2");
   await page.getByRole("button").filter({ hasText: M.sc004.turmas.A3.nome }).click();
   await page.getByRole("button", { name: "Chamada" }).click();
-  await page.locator("select").first().selectOption({ label: `${M.sc004.turmas.A3.nome} — ${MAT_A}` });
+  await selectChamada(page).selectOption({ label: `${M.sc004.turmas.A3.nome} — ${MAT_A}` });
   let criouAula = false;
   page.on("request", (r) => { if (r.url().includes("/rest/v1/registros_aula") && r.method() === "POST") criouAula = true; });
   await page.getByRole("button", { name: /Iniciar chamada/ }).click();
@@ -148,7 +152,7 @@ test("UI-08 Escola B não vê dados da Escola A (professor e gestor)", async ({ 
 test("UI-09 gestor usa a Chamada (limitação: 1ª disciplina do curso)", async ({ page }) => {
   await login(page, "gestorA");
   await page.getByRole("button", { name: "Chamada", exact: true }).click();
-  const select = page.locator("select").first();
+  const select = selectChamada(page);
   await expect(select.locator("option", { hasText: M.turmas.B1.nome })).toHaveCount(0, { timeout: 20_000 });
   await selecionarPorPrefixo(select, TURMA_A1);
   await page.getByRole("button", { name: /Iniciar chamada/ }).click();

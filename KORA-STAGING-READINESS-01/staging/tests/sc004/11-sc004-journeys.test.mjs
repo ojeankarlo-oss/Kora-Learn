@@ -6,6 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { M, as, anon, ids } from "../lib/harness.mjs";
+import { runQuery } from "./api-queries.mjs";
 
 const S = M.sc004;
 const A = { tenant: ids.tenant("A"), turmaA1: ids.turma("A1"), turmaA2: ids.turma("A2"), turmaA3: S.turmas.A3.id,
@@ -154,9 +155,10 @@ test("J8 Escola A x Escola B", async () => {
 
 test("J9 gestor na Chamada (limitação documentada: 1ª disciplina do curso)", async () => {
   const g = await as("gestorA");
-  const turmas = okData(await g.from("turmas").select("id, nome, curso:cursos(id, nome, disciplinas(id, nome, ordem))").eq("ativa", true).order("nome"), "turmas do gestor");
+  // Consultas reais de src/lib/api.js (STAGING-SC004-02: antes eram cópias literais).
+  const turmas = okData(await runQuery(g, "minhasTurmasParaChamada").eq("ativa", true).order("nome"), "turmas do gestor");
   assert.deepEqual(turmas.map((t) => t.id).sort(), [A.turmaA1, A.turmaA2, A.turmaA3].sort());
-  const alunos = okData(await g.from("matriculas").select("usuario:usuarios(id, nome)").eq("turma_id", A.turmaA1).eq("situacao", "ativa"), "alunosDaTurma");
+  const alunos = okData(await runQuery(g, "alunosDaTurma").eq("turma_id", A.turmaA1).eq("situacao", "ativa"), "alunosDaTurma");
   assert.equal(alunos.length, 2);
   const reg = okData(await registrar(g, A.turmaA1, A.mat, U.gestorA), "gestor criarRegistroAula");
   const salvas = okData(await lancar(g, reg.id, [U.alunoA1, U.alunoA1b]), "gestor lancarPresencas");
