@@ -35,7 +35,9 @@ const wf=read(wfPath);
 const [wfWithoutAcl,aclStep]=cutStep(wf,'Prove least-privilege table ACL (migration 052, R54 61/62)');
 const [wfWithoutStatic,staticStep]=cutStep(wfWithoutAcl,'Run static SC-004 and ACL 052 verifiers');
 // Issue #13 (stacked on PR #10): one reviewed UI assignment flow step.
-const [wfRest,uiStep]=cutStep(wfWithoutStatic,'Run SC-004 UI assignment flow tests (Issue 13)');
+const [wfWithoutUi,uiStep]=cutStep(wfWithoutStatic,'Run SC-004 UI assignment flow tests (Issue 13)');
+// Issue #15: one reviewed PostgREST embed gate step (real FK catalog + counterproof).
+const [wfRest,embedStep]=cutStep(wfWithoutUi,'Check PostgREST embeds against the migrated FK catalog (Issue 15)');
 assert.equal(wfRest,git('show',workflowBase+':'+wfPath).replaceAll('\r\n','\n'));
 assert(wf.indexOf(aclStep)<wf.indexOf('      - name: Validate and replay canonical migrations\n'));
 for(const token of ['CREATE DATABASE $db TEMPLATE kora_ci','tests/security/sql/acl052_snapshot.sql',
@@ -47,7 +49,18 @@ assert(wf.indexOf(uiStep)>wf.indexOf('      - name: Validate and replay canonica
 assert.equal(uiStep,'      - name: Run SC-004 UI assignment flow tests (Issue 13)\n        run: |\n          set -euo pipefail\n'
   +'          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc004_ui_assignment_flow_qa.sql\n'
   +'          node --test tests/school/sc004-ui-atribuicoes.test.mjs\n\n');
-for(const step of [aclStep,staticStep,uiStep]){
+assert(wf.indexOf(embedStep)>wf.indexOf('      - name: Validate and replay canonical migrations\n'));
+assert.equal(embedStep,'      - name: Check PostgREST embeds against the migrated FK catalog (Issue 15)\n        run: |\n'
+  +'          set -euo pipefail\n'
+  +"          psql -v ON_ERROR_STOP=1 -At -F'|' -f tests/school/sql/postgrest_fk_catalog.sql > \"$RUNNER_TEMP/postgrest-fks.txt\"\n"
+  +'          node --test tests/school/postgrest-embeds.test.mjs\n'
+  +'          node scripts/check-postgrest-embeds.mjs --fks "$RUNNER_TEMP/postgrest-fks.txt" src\n'
+  +"          sed 's/!turmas_curso_tenant_fk_sc003//' src/lib/api.js > \"$RUNNER_TEMP/api-embed-mutant.js\"\n"
+  +'          if node scripts/check-postgrest-embeds.mjs --fks "$RUNNER_TEMP/postgrest-fks.txt" "$RUNNER_TEMP/api-embed-mutant.js"; then\n'
+  +"            echo 'POSTGREST_EMBED_COUNTERPROOF: FAIL'\n"
+  +'            exit 1\n          fi\n'
+  +"          echo 'POSTGREST_EMBED_COUNTERPROOF: PASS'\n\n");
+for(const step of [aclStep,staticStep,uiStep,embedStep]){
   assert(!/\|\|\s*(true|:)\b|continue-on-error|exit 0/.test(step),'052 steps must not swallow failures');
 }
 assert(/^          set -euo pipefail$/m.test(aclStep));
