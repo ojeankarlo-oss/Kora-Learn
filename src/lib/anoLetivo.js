@@ -10,6 +10,27 @@ export const REGIMES = [
   { id: "personalizado", rotulo: "Personalizado", periodo: "período", max: 12 },
 ];
 
+// Ofertas (calendários simultâneos): mesmo vocabulário de cursos.nivel + regular e
+// contraturno. Lista fechada, igual ao CHECK anos_letivos_oferta_ck da migration 053.
+export const OFERTAS = [
+  { id: "regular", rotulo: "Ensino regular" },
+  { id: "eja", rotulo: "EJA" },
+  { id: "tecnico", rotulo: "Técnico" },
+  { id: "contraturno", rotulo: "Contraturno" },
+  { id: "livre", rotulo: "Cursos livres" },
+  { id: "graduacao", rotulo: "Graduação" },
+  { id: "pos", rotulo: "Pós-graduação" },
+];
+
+export function rotuloOferta(oferta) {
+  return OFERTAS.find((o) => o.id === oferta)?.rotulo ?? oferta ?? "";
+}
+
+// Só o ano em planejamento aceita correção de nome, datas, divisão e oferta.
+export function podeCorrigir(ano) {
+  return ano?.situacao === "planejamento";
+}
+
 export const SITUACOES = {
   planejamento: "Em planejamento",
   em_andamento: "Em andamento",
@@ -58,11 +79,12 @@ export function formatarData(iso) {
 
 // Pré-validação só para orientar o gestor antes de chamar o banco. O banco
 // valida tudo de novo (datas, sobreposição, ordem, escola) e é quem decide.
-export function validarAnoLetivo({ nome, dataInicio, dataFim, regime }) {
+export function validarAnoLetivo({ nome, dataInicio, dataFim, regime, oferta }) {
   if (!nome || !String(nome).trim()) return "Informe o nome do ano letivo.";
   if (!dataInicio || !dataFim) return "Informe o início e o término do ano letivo.";
   if (dataFim <= dataInicio) return "O término precisa ser depois do início.";
   if (!regimeInfo(regime)) return "Escolha como o ano é dividido (bimestres, trimestres, semestres ou personalizado).";
+  if (!OFERTAS.some((o) => o.id === oferta)) return "Escolha a oferta do calendário (ensino regular, EJA etc.).";
   return null;
 }
 
@@ -92,8 +114,14 @@ const MENSAGENS = {
   "gestao ativa da escola requerida": "Sem permissão: só a gestão da escola pode configurar o ano letivo e criar turmas.",
   "escrita fora da escola da sessao": "Sem permissão para alterar dados de outra escola.",
   "ano letivo nao encontrado nesta escola": "Ano letivo não encontrado nesta escola.",
-  "ano letivo sobreposto a outro ano letivo desta escola": "As datas se sobrepõem a outro ano letivo desta escola.",
-  "ja existe ano letivo com este nome nesta escola": "Já existe um ano letivo com esse nome.",
+  "ano letivo sobreposto a outro ano letivo da mesma oferta nesta escola": "As datas se sobrepõem a outro ano letivo da mesma oferta nesta escola.",
+  "ja existe ano letivo com este nome nesta oferta da escola": "Já existe um ano letivo com esse nome nesta oferta.",
+  "oferta do ano letivo invalida": "Escolha uma oferta válida.",
+  "ano letivo so pode ser corrigido em planejamento": "O ano letivo só pode ser corrigido enquanto estiver em planejamento.",
+  "periodo so pode ser corrigido com o ano em planejamento": "O período só pode ser corrigido enquanto o ano letivo estiver em planejamento.",
+  "periodo letivo nao encontrado nesta escola": "Período não encontrado nesta escola.",
+  "regime incompativel com os periodos ja cadastrados": "A nova divisão não comporta os períodos já cadastrados.",
+  "datas do ano letivo deixariam periodos ou turmas fora do ano": "As novas datas deixariam períodos ou turmas fora do ano letivo.",
   "periodo fora das datas do ano letivo": "O período precisa estar dentro das datas do ano letivo.",
   "periodo sobreposto a outro periodo do mesmo ano letivo": "As datas se sobrepõem a outro período deste ano letivo.",
   "ordem do periodo incoerente com as datas dos demais periodos": "A ordem do período não combina com as datas dos outros períodos.",

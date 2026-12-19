@@ -3,8 +3,10 @@ import { CalendarRange, Users, RefreshCw, Loader2, Plus } from "lucide-react";
 import {
   listarAnosLetivos, listarPeriodosLetivos, criarAnoLetivo, criarPeriodoLetivo,
   alterarSituacaoAnoLetivo, listarTurmasDoAnoLetivo, criarTurma, listarCursos, listarUnidades,
+  corrigirAnoLetivo, corrigirPeriodoLetivo,
 } from "./lib/api";
 import {
+  OFERTAS, rotuloOferta, podeCorrigir,
   REGIMES, regimeInfo, rotuloSituacao, proximaSituacao, proximaOrdem, nomeSugeridoPeriodo,
   formatarData, validarAnoLetivo, validarPeriodo, validarTurma, mensagemErroAnoLetivo,
 } from "./lib/anoLetivo";
@@ -29,7 +31,9 @@ export default function GestaoAnoLetivoTurmas({ T, toast }) {
   const [unidades, setUnidades] = useState([]);
   const [salvando, setSalvando] = useState("");
 
-  const [novoAno, setNovoAno] = useState({ nome: "", dataInicio: "", dataFim: "", regime: "bimestral" });
+  const [novoAno, setNovoAno] = useState({ nome: "", dataInicio: "", dataFim: "", regime: "bimestral", oferta: "regular" });
+  const [edicaoAno, setEdicaoAno] = useState(null);
+  const [edicaoPeriodo, setEdicaoPeriodo] = useState(null);
   const [novoPeriodo, setNovoPeriodo] = useState({ nome: "", dataInicio: "", dataFim: "" });
   const [novaTurma, setNovaTurma] = useState({ nome: "", cursoId: "", unidadeId: "", maxAlunos: "" });
 
@@ -66,7 +70,7 @@ export default function GestaoAnoLetivoTurmas({ T, toast }) {
   }, [toast]);
 
   useEffect(() => { carregarAnos(); }, [carregarAnos]);
-  useEffect(() => { carregarDoAno(anoId); }, [anoId, carregarDoAno]);
+  useEffect(() => { carregarDoAno(anoId); setEdicaoAno(null); setEdicaoPeriodo(null); }, [anoId, carregarDoAno]);
   useEffect(() => {
     Promise.all([listarCursos(), listarUnidades()])
       .then(([cs, us]) => { setCursos(cs); setUnidades(us.filter((u) => u.ativo)); })
@@ -97,7 +101,26 @@ export default function GestaoAnoLetivoTurmas({ T, toast }) {
     e.preventDefault();
     let id = null;
     const ok = await executar("ano", validarAnoLetivo(novoAno), async () => { id = await criarAnoLetivo(novoAno); }, "Ano letivo criado ✓");
-    if (ok) { setNovoAno({ nome: "", dataInicio: "", dataFim: "", regime: "bimestral" }); await carregarAnos(id); }
+    if (ok) { setNovoAno({ nome: "", dataInicio: "", dataFim: "", regime: "bimestral", oferta: novoAno.oferta }); await carregarAnos(id); }
+  };
+
+  // Correções (só em planejamento; o banco revalida e recusa fora disso).
+  const abrirCorrecaoAno = () => setEdicaoAno({
+    nome: ano.nome, dataInicio: ano.data_inicio, dataFim: ano.data_fim, regime: ano.regime, oferta: ano.oferta,
+  });
+  const salvarCorrecaoAno = async (e) => {
+    e.preventDefault();
+    const ok = await executar("corrigir-ano", validarAnoLetivo(edicaoAno),
+      () => corrigirAnoLetivo({ ...edicaoAno, anoLetivoId: anoId }), "Ano letivo corrigido ✓");
+    if (ok) { setEdicaoAno(null); await carregarAnos(anoId); }
+  };
+  const salvarCorrecaoPeriodo = async (e) => {
+    e.preventDefault();
+    const dados = { ...edicaoPeriodo, ordem: edicaoPeriodo.ordem };
+    const ok = await executar("corrigir-periodo", validarPeriodo(dados, ano),
+      () => corrigirPeriodoLetivo({ periodoId: edicaoPeriodo.id, nome: edicaoPeriodo.nome, dataInicio: edicaoPeriodo.dataInicio, dataFim: edicaoPeriodo.dataFim }),
+      "Período corrigido ✓");
+    if (ok) { setEdicaoPeriodo(null); await carregarDoAno(anoId); }
   };
 
   const salvarPeriodo = async (e) => {
@@ -153,7 +176,7 @@ export default function GestaoAnoLetivoTurmas({ T, toast }) {
               <label style={rotulo} htmlFor="kl-ano-letivo">Ano letivo</label>
               <select id="kl-ano-letivo" aria-label="Ano letivo" style={campo} value={anoId} onChange={(e) => setAnoId(e.target.value)}>
                 {anos.map((a) => (
-                  <option key={a.id} value={a.id}>{a.nome} — {rotuloSituacao(a.situacao)}</option>
+                  <option key={a.id} value={a.id}>{a.nome} · {rotuloOferta(a.oferta)} — {rotuloSituacao(a.situacao)}</option>
                 ))}
               </select>
             </div>
@@ -169,18 +192,89 @@ export default function GestaoAnoLetivoTurmas({ T, toast }) {
         {ano && (
           <div style={{ marginBottom: 16 }}>
             <div style={{ fontSize: 12, color: corMuted, marginBottom: 8 }}>
-              {formatarData(ano.data_inicio)} a {formatarData(ano.data_fim)} · {regimeInfo(ano.regime)?.rotulo ?? ano.regime} · {rotuloSituacao(ano.situacao)}
+              {rotuloOferta(ano.oferta)} · {formatarData(ano.data_inicio)} a {formatarData(ano.data_fim)} · {regimeInfo(ano.regime)?.rotulo ?? ano.regime} · {rotuloSituacao(ano.situacao)}
+              {podeCorrigir(ano) && !edicaoAno && (
+                <button type="button" onClick={abrirCorrecaoAno} style={{ marginLeft: 8, background: "none", border: `1px solid ${corLine}`, borderRadius: 999, padding: "2px 10px", fontSize: 12, fontWeight: 700, color: corForest, cursor: "pointer" }}>
+                  Corrigir ano letivo
+                </button>
+              )}
             </div>
+            {edicaoAno && (
+              <form onSubmit={salvarCorrecaoAno} style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr 1fr 1fr", gap: 10, alignItems: "end", marginBottom: 12, padding: 10, border: `1px dashed ${corLine}`, borderRadius: 10 }}>
+                <div>
+                  <label style={rotulo} htmlFor="kl-corr-ano-nome">Nome</label>
+                  <input id="kl-corr-ano-nome" aria-label="Corrigir nome do ano letivo" style={campo} value={edicaoAno.nome} onChange={(e) => setEdicaoAno({ ...edicaoAno, nome: e.target.value })} />
+                </div>
+                <div>
+                  <label style={rotulo} htmlFor="kl-corr-ano-inicio">Início</label>
+                  <input id="kl-corr-ano-inicio" aria-label="Corrigir início do ano letivo" type="date" style={campo} value={edicaoAno.dataInicio} onChange={(e) => setEdicaoAno({ ...edicaoAno, dataInicio: e.target.value })} />
+                </div>
+                <div>
+                  <label style={rotulo} htmlFor="kl-corr-ano-fim">Término</label>
+                  <input id="kl-corr-ano-fim" aria-label="Corrigir término do ano letivo" type="date" style={campo} value={edicaoAno.dataFim} onChange={(e) => setEdicaoAno({ ...edicaoAno, dataFim: e.target.value })} />
+                </div>
+                <div>
+                  <label style={rotulo} htmlFor="kl-corr-ano-regime">Divisão</label>
+                  <select id="kl-corr-ano-regime" aria-label="Corrigir divisão do ano letivo" style={campo} value={edicaoAno.regime} onChange={(e) => setEdicaoAno({ ...edicaoAno, regime: e.target.value })}>
+                    {REGIMES.map((r) => <option key={r.id} value={r.id}>{r.rotulo}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={rotulo} htmlFor="kl-corr-ano-oferta">Oferta</label>
+                  <select id="kl-corr-ano-oferta" aria-label="Corrigir oferta do ano letivo" style={campo} value={edicaoAno.oferta} onChange={(e) => setEdicaoAno({ ...edicaoAno, oferta: e.target.value })}>
+                    {OFERTAS.map((o) => <option key={o.id} value={o.id}>{o.rotulo}</option>)}
+                  </select>
+                </div>
+                <div style={{ gridColumn: "1 / -1", display: "flex", gap: 8 }}>
+                  <button type="submit" disabled={salvando === "corrigir-ano"} style={botao(salvando !== "corrigir-ano")}>
+                    {salvando === "corrigir-ano" ? "Salvando..." : "Salvar correção do ano"}
+                  </button>
+                  <button type="button" onClick={() => setEdicaoAno(null)} style={{ background: "none", border: `1px solid ${corLine}`, borderRadius: 10, padding: "8px 14px", fontSize: 13, fontWeight: 700, color: corInk, cursor: "pointer" }}>
+                    Cancelar
+                  </button>
+                </div>
+              </form>
+            )}
             {periodos.length === 0 ? (
               <div style={{ color: corMuted, fontSize: 13 }}>Nenhum período cadastrado neste ano letivo.</div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="Períodos do ano letivo">
-                {periodos.map((p) => (
+                {periodos.map((p) => (edicaoPeriodo?.id === p.id ? (
+                  <form key={p.id} onSubmit={salvarCorrecaoPeriodo} style={{ ...linha, display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr auto auto", alignItems: "end" }}>
+                    <div>
+                      <label style={rotulo} htmlFor="kl-corr-per-nome">Período {p.ordem}</label>
+                      <input id="kl-corr-per-nome" aria-label="Corrigir nome do período" style={campo} value={edicaoPeriodo.nome} onChange={(e) => setEdicaoPeriodo({ ...edicaoPeriodo, nome: e.target.value })} />
+                    </div>
+                    <div>
+                      <label style={rotulo} htmlFor="kl-corr-per-inicio">Início</label>
+                      <input id="kl-corr-per-inicio" aria-label="Corrigir início do período" type="date" min={ano.data_inicio} max={ano.data_fim} style={campo} value={edicaoPeriodo.dataInicio} onChange={(e) => setEdicaoPeriodo({ ...edicaoPeriodo, dataInicio: e.target.value })} />
+                    </div>
+                    <div>
+                      <label style={rotulo} htmlFor="kl-corr-per-fim">Término</label>
+                      <input id="kl-corr-per-fim" aria-label="Corrigir término do período" type="date" min={ano.data_inicio} max={ano.data_fim} style={campo} value={edicaoPeriodo.dataFim} onChange={(e) => setEdicaoPeriodo({ ...edicaoPeriodo, dataFim: e.target.value })} />
+                    </div>
+                    <button type="submit" disabled={salvando === "corrigir-periodo"} style={botao(salvando !== "corrigir-periodo")}>
+                      {salvando === "corrigir-periodo" ? "Salvando..." : "Salvar correção do período"}
+                    </button>
+                    <button type="button" onClick={() => setEdicaoPeriodo(null)} style={{ background: "none", border: `1px solid ${corLine}`, borderRadius: 10, padding: "8px 14px", fontSize: 13, fontWeight: 700, color: corInk, cursor: "pointer" }}>
+                      Cancelar
+                    </button>
+                  </form>
+                ) : (
                   <div key={p.id} style={linha}>
                     <strong>{p.ordem}. {p.nome}</strong>
-                    <span style={{ color: corMuted }}>{formatarData(p.data_inicio)} a {formatarData(p.data_fim)}</span>
+                    <span style={{ color: corMuted, display: "flex", alignItems: "center", gap: 8 }}>
+                      {formatarData(p.data_inicio)} a {formatarData(p.data_fim)}
+                      {podeCorrigir(ano) && (
+                        <button type="button" aria-label={`Corrigir ${p.nome}`}
+                          onClick={() => setEdicaoPeriodo({ id: p.id, ordem: p.ordem, nome: p.nome, dataInicio: p.data_inicio, dataFim: p.data_fim })}
+                          style={{ background: "none", border: `1px solid ${corLine}`, borderRadius: 999, padding: "2px 10px", fontSize: 12, fontWeight: 700, color: corForest, cursor: "pointer" }}>
+                          Corrigir
+                        </button>
+                      )}
+                    </span>
                   </div>
-                ))}
+                )))}
               </div>
             )}
             {encerrado ? (
@@ -211,7 +305,10 @@ export default function GestaoAnoLetivoTurmas({ T, toast }) {
 
         <div style={{ borderTop: `1px solid ${corLine}`, paddingTop: 12 }}>
           <div style={{ fontSize: 13, fontWeight: 800, color: corInk, marginBottom: 8 }}>Novo ano letivo</div>
-          <form onSubmit={salvarAno} style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr 1fr auto", gap: 10, alignItems: "end" }}>
+          <div style={{ fontSize: 12, color: corMuted, marginBottom: 8 }}>
+            Cada oferta (ensino regular, EJA, técnico...) tem o próprio calendário; anos da mesma oferta não podem se sobrepor.
+          </div>
+          <form onSubmit={salvarAno} style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr 1fr 1fr 1fr auto", gap: 10, alignItems: "end" }}>
             <div>
               <label style={rotulo} htmlFor="kl-ano-nome">Nome</label>
               <input id="kl-ano-nome" aria-label="Nome do ano letivo" placeholder="Ex.: Ano Letivo 2027" style={campo} value={novoAno.nome} onChange={(e) => setNovoAno({ ...novoAno, nome: e.target.value })} />
@@ -228,6 +325,12 @@ export default function GestaoAnoLetivoTurmas({ T, toast }) {
               <label style={rotulo} htmlFor="kl-ano-regime">Divisão</label>
               <select id="kl-ano-regime" aria-label="Divisão do ano letivo" style={campo} value={novoAno.regime} onChange={(e) => setNovoAno({ ...novoAno, regime: e.target.value })}>
                 {REGIMES.map((r) => <option key={r.id} value={r.id}>{r.rotulo}</option>)}
+              </select>
+            </div>
+            <div>
+              <label style={rotulo} htmlFor="kl-ano-oferta">Oferta</label>
+              <select id="kl-ano-oferta" aria-label="Oferta do ano letivo" style={campo} value={novoAno.oferta} onChange={(e) => setNovoAno({ ...novoAno, oferta: e.target.value })}>
+                {OFERTAS.map((o) => <option key={o.id} value={o.id}>{o.rotulo}</option>)}
               </select>
             </div>
             <button type="submit" disabled={salvando === "ano"} style={botao(salvando !== "ano")}>
