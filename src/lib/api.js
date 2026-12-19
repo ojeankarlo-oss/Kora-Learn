@@ -4,6 +4,7 @@
 // ============================================================
 import { supabase } from "./supabaseClient";
 import { opcoesDoGestor, opcoesDoProfessor, alunosDaRoster, conferirPresencasSalvas } from "./atribuicoes";
+import { inserirQuestao } from "./questoes";
 
 /* ---------------- AUTENTICACAO ---------------- */
 
@@ -1161,25 +1162,10 @@ export async function listarQuestoesDisciplina(disciplinaId) {
   return data ?? [];
 }
 
-export async function criarQuestao({ tenantId, disciplinaId, enunciado, tipo, dificuldade, alternativas, respostaCorreta, respostaEsperada, pontos }) {
-  const payload = {
-    tenant_id: tenantId,
-    disciplina_id: disciplinaId,
-    enunciado,
-    tipo,
-    dificuldade,
-    alternativas: alternativas ?? [],
-    resposta_correta: respostaCorreta || null,
-    resposta_esperada: respostaEsperada || null,
-    pontos: Number(pontos) || 1,
-  };
-  let { data, error } = await supabase.from("questoes").insert(payload).select().single();
-  if (error && /resposta_esperada|column/i.test(error.message || "")) {
-    const { resposta_esperada: _respostaEsperada, ...payloadLegado } = payload;
-    ({ data, error } = await supabase.from("questoes").insert(payloadLegado).select().single());
-  }
-  if (error) throw error;
-  return data;
+// SC-011 (PILOT-READINESS-01): o professor só cria questão com criado_por e sem
+// RETURNING no mesmo comando; ver src/lib/questoes.js.
+export async function criarQuestao(dados) {
+  return inserirQuestao(supabase, dados);
 }
 
 export async function listarAvaliacoesDisciplina(disciplinaId) {
