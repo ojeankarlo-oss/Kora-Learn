@@ -25,6 +25,7 @@ import FinanceiroGestor from "./FinanceiroGestor";
 import RH from "./RH";
 import Cursos from "./Cursos";
 import VinculosProfessorTurma from "./VinculosProfessorTurma";
+import GestaoAnoLetivoTurmas from "./GestaoAnoLetivoTurmas";
 import Chamada from "./Chamada";
 import FrequenciaAluno from "./FrequenciaAluno";
 import DocumentosAlunoModal from "./GestorDocumentos";
@@ -1209,6 +1210,9 @@ function GestorApp({ perfil, onLogout, toast, setTema }) {
       <button onClick={() => setActiveTab("unidades")} style={{ background: activeTab === "unidades" ? T.forest : "none", color: activeTab === "unidades" ? " #fff" : T.muted, border: activeTab === "unidades" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
             Unidades
           </button>
+          <button onClick={() => setActiveTab("turmas")} style={{ background: activeTab === "turmas" ? T.forest : "none", color: activeTab === "turmas" ? "#fff" : T.muted, border: activeTab === "turmas" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
+            Ano letivo e turmas
+          </button>
           <button onClick={() => setActiveTab("chamada")} style={{ background: activeTab === "chamada" ? T.forest : "none", color: activeTab === "chamada" ? "#fff" : T.muted, border: activeTab === "chamada" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
             Chamada
           </button>
@@ -1671,6 +1675,9 @@ function GestorApp({ perfil, onLogout, toast, setTema }) {
       </div>
     {activeTab === "cursos" && (
       <Cursos perfil={perfil} toast={toast} T={T} />
+    )}
+    {activeTab === "turmas" && (
+      <GestaoAnoLetivoTurmas toast={toast} T={T} />
     )}
     {activeTab === "provas" && T.modulos?.provas !== false && (
       <AvaliacoesGestor perfil={perfil} toast={toast} T={T} />
