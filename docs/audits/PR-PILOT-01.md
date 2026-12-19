@@ -56,8 +56,17 @@ gestor → `criar_turma(ano, curso, unidade, nome[, vagas, início, término])` 
 | Static verifiers (R58, auth-ACL, QA-M1-M3, ACL052) | CI | PASS |
 | Payments / encoding Node suites, build, lint, UTF-8 | CI | PASS |
 
-Criterion 10 (gestor UI creates and lists classes) is exercised by the ephemeral staging
-homologation (branch `staging/homologation-pr-pilot-01`, existing harness), see the PR.
+Remote evidence (disposable infrastructure only; no real Supabase, no real data):
+- **KORA Payments CI** on PR #19 (`supabase/postgres:15.14.1.167`), run `50538694299`: all steps success, including
+  `MIGRATION REPLAY: PASS (52 migrations)`, `SC005_PR_PILOT_01: PASS (101 checks, criteria 1–9)`, SC-004 R5.8
+  harness, SC-004 UI flow (76), SC-011 (40), PostgREST embeds, static verifiers, Payments suites, build, lint.
+- **Ephemeral staging homologation** (existing harness, branch `staging/homologation-pr-pilot-01` = this branch +
+  test-only harness additions), run `50538901885`: real GoTrue/PostgREST/Postgres stack, migrations 001–053.
+  - API: `tests/sc005/14-sc005-academic-year-classes.test.mjs` J1–J7 PASS; SQL QA 101/101 PASS on the stack.
+  - UI (criterion 10, Playwright): UI-S1 create year + period, UI-S2 create/list class + duplicate message,
+    UI-S3 new class offered for SC-004 assignment with no assignment created, UI-S4/S5 School A × School B — 5/5 PASS.
+  - Regression on the same stack: SEC-01..10, SC-004 API J1–J10 and UI, recovery/restart, reprovision checksum,
+    versioned SQL suites — `KORA STAGING HOMOLOGATION [pr-pilot-01]: ALL GATES PASS`.
 
 ## Reviewed deltas to frozen QA files
 
@@ -75,3 +84,41 @@ The R5.8 freeze verifiers pin the migration inventory and CI workflow. Changed, 
 - Legacy classes are not linked to a year (no backfill); linking them requires an explicit, proven migration plan.
 - `criar_turma` does not create subjects/offerings (SC-006) nor enrollments (SC-009).
 - `SCHOOL-CORE-PILOT-02_AUDIT.md` was not available to the implementer.
+
+## P2 remediation (delta after Manus audit of `b9ad6ce`)
+
+Source: Manus independent audit (PR #19, APPROVED_FOR_MERGE_REVIEW) — PILOT_LIMITATIONS P2 #1 and #2.
+
+**Migration strategy.** 053 amended in place (still not merged). Evidence that no environment consumed the earlier
+version: 053 exists only on `feat/pr-pilot-01-sc005-turmas` and `staging/homologation-pr-pilot-01` (checked on every
+remote branch); the staging harness provisions a throw-away Supabase stack per run (destroyed in "Cleanup ephemeral
+stack"); no workflow applies migrations remotely (`deploy.yml` only builds Pages; CI uses disposable containers).
+Production Supabase was not accessed (not authorised), so a manual application there cannot be disproved from the
+repository; if it ever happened, the amended 053 fails closed at its preflight (`KORA 053: SC-005 objects already
+exist`) instead of diverging silently, and a new additive migration would be required.
+
+**P2 #1 — simultaneous calendars.** `anos_letivos.oferta` (NOT NULL, default `regular`), closed list reusing the
+existing `cursos.nivel` vocabulary (`livre`, `tecnico`, `graduacao`, `pos`, `eja`) plus `regular` and `contraturno`;
+no new table. Overlap, name uniqueness (index `(tenant_id, oferta, nome normalizado)`) and the advisory lock are per
+school **and** offering. Classes, periods and assignments are unchanged: they inherit the offering through the year
+(composite FK), so `criar_turma` keeps its signature. `criar_ano_letivo(..., p_oferta DEFAULT 'regular')`; UI has an
+"Oferta" selector and shows the offering in the year list.
+
+**P2 #2 — planning-only correction.** SECURITY INVOKER RPCs `corrigir_ano_letivo` (nome, datas, regime, oferta) and
+`corrigir_periodo_letivo` (nome, datas; `ordem` fixed). Column-level UPDATE grants only on configurable columns plus a
+staff-only UPDATE policy on periods. The guard triggers re-validate everything and reject: any correction unless the
+year is `planejamento` (`ano letivo so pode ser corrigido em planejamento` / `periodo so pode ser corrigido com o ano
+em planejamento`); dates leaving periods or classes outside the year; a regime that cannot hold existing periods;
+overlap/name clash inside the offering; period overlap, bounds and order. Closed years remain immutable; no DELETE.
+Traceability: no generic academic audit trail exists in the schema (only Payments/API-key audits), so the minimal
+protection added is `atualizado_por` (set by trigger from the session, never client-writable) next to `criado_por` and
+`updated_at`. Limitation: only the last corrector is kept; an append-only correction log is the proposed follow-up.
+Inserting a new period while the year is `em_andamento` remains allowed (unchanged, already audited).
+
+**Delta tests.** SQL QA now 151 checks (criteria 1–9 + M + E): regular and EJA simultaneous (both with a class of the
+same name/course/unit), overlap/name rejected inside the same offering, invalid offering (RPC and direct insert),
+School B with the same EJA dates isolated; corrections persisted with `atualizado_por`, every revalidation rule,
+direct UPDATE equally validated, non-configurable columns denied, teacher/student/anon/School B denied (RPC, direct and
+unfiltered mass UPDATE), blocked in `em_andamento`/`encerrado`, no DELETE. Counterproofs (local): 8 new mutants
+(overlap per tenant only, overlap ignored, planning check removed for years/periods, regime check removed, trail
+removed, `ordem` UPDATE granted, permissive period UPDATE policy) and the 8 original mutants — 16/16 killed.

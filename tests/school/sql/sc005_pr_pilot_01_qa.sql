@@ -10,6 +10,8 @@
 --   5 aluno e anon não criam/alteram períodos   6 datas inválidas e sobreposições rejeitadas
 --   7 turma criada não concede atribuição        8 atribuições canônicas continuam funcionando
 --   9 turmas e matrículas anteriores íntegras
+--   M calendários simultâneos por oferta (P2 #1 da auditoria Manus)
+--   E correção controlada no planejamento (P2 #2 da auditoria Manus)
 \set ON_ERROR_STOP on
 begin;
 
@@ -123,6 +125,12 @@ select set_config('sc005.legacy_before',
 -- Exact UI calls (src/lib/api.js) as SQL text.
 create function pg_temp.sql_ano(p_nome text, p_ini text, p_fim text, p_regime text) returns text language sql as $$
   select format('select public.criar_ano_letivo(%L, %L::date, %L::date, %L)::text', p_nome, p_ini, p_fim, p_regime) $$;
+create function pg_temp.sql_ano_of(p_nome text, p_ini text, p_fim text, p_regime text, p_oferta text) returns text language sql as $$
+  select format('select public.criar_ano_letivo(%L, %L::date, %L::date, %L, %L)::text', p_nome, p_ini, p_fim, p_regime, p_oferta) $$;
+create function pg_temp.sql_corrigir_ano(p_ano text, p_nome text, p_ini text, p_fim text, p_regime text, p_oferta text) returns text language sql as $$
+  select format('select public.corrigir_ano_letivo(%L::uuid, %L, %L::date, %L::date, %L, %L)::text', p_ano, p_nome, p_ini, p_fim, p_regime, p_oferta) $$;
+create function pg_temp.sql_corrigir_periodo(p_periodo text, p_nome text, p_ini text, p_fim text) returns text language sql as $$
+  select format('select public.corrigir_periodo_letivo(%L::uuid, %L, %L::date, %L::date)::text', p_periodo, p_nome, p_ini, p_fim) $$;
 create function pg_temp.sql_periodo(p_ano text, p_ordem int, p_nome text, p_ini text, p_fim text) returns text language sql as $$
   select format('select public.criar_periodo_letivo(%L::uuid, %s, %L, %L::date, %L::date)::text', p_ano, p_ordem, p_nome, p_ini, p_fim) $$;
 create function pg_temp.sql_situacao(p_ano text, p_sit text) returns text language sql as $$
@@ -181,9 +189,9 @@ select pg_temp.check('C6-ANO-LONGO-DEMAIS','6','gestor A',:GA,pg_temp.sql_ano('A
 select pg_temp.check('C6-ANO-REGIME-INVALIDO','6','gestor A',:GA,pg_temp.sql_ano('Ano mensal','2030-02-01','2030-12-01','mensal'),
   'DENY:22023',null,'regime do ano letivo invalido');
 select pg_temp.check('C6-ANO-SOBREPOSTO','6','gestor A',:GA,pg_temp.sql_ano('Ano sobreposto','2027-12-01','2028-01-31','trimestral'),
-  'DENY:23514',null,'ano letivo sobreposto a outro ano letivo desta escola');
+  'DENY:23514',null,'ano letivo sobreposto a outro ano letivo da mesma oferta nesta escola');
 select pg_temp.check('C6-ANO-NOME-DUPLICADO-NORMALIZADO','6','gestor A',:GA,pg_temp.sql_ano('ano letivo 2027','2031-02-01','2031-12-15','bimestral'),
-  'DENY:23505',null,'ja existe ano letivo com este nome nesta escola');
+  'DENY:23505',null,'ja existe ano letivo com este nome nesta oferta da escola');
 select pg_temp.check('C6-PERIODO-FORA-DO-ANO','6','gestor A',:GA,pg_temp.sql_periodo(current_setting('sc005.ano_a_2028'),2,'2º semestre','2028-07-11','2029-01-10'),
   'DENY:23514',null,'periodo fora das datas do ano letivo');
 select pg_temp.check('C6-PERIODO-SOBREPOSTO','6','gestor A',:GA,pg_temp.sql_periodo(current_setting('sc005.ano_a_2028'),2,'2º semestre','2028-07-01','2028-12-15'),
@@ -369,9 +377,9 @@ select pg_temp.check('C5-ANON-INSERT-DIRETO-PERIODO','5','anon',:ANON,
   format('insert into public.periodos_letivos(tenant_id, ano_letivo_id, ordem, nome, data_inicio, data_fim) values (%L, %L, 1, %L, %L, %L) returning id::text',
     'c1000000-0000-0000-0000-000000000001', current_setting('sc005.ano_a_2029'), 'anon', '2029-02-01', '2029-03-01'),
   'DENY:42501',null,'permission denied for table periodos_letivos');
--- Even management cannot rewrite dates/regime or delete: history is preserved.
-select pg_temp.check('C5-GESTOR-NAO-REESCREVE-DATAS-DO-ANO','5','gestor A',:GA,
-  format('update public.anos_letivos set data_fim = %L where id = %L returning id::text', '2027-11-30', current_setting('sc005.ano_a')),
+-- Even management cannot rewrite authorship/structure or delete: history is preserved.
+select pg_temp.check('C5-GESTOR-NAO-REESCREVE-AUTORIA-DO-ANO','5','gestor A',:GA,
+  format('update public.anos_letivos set criado_por = null where id = %L returning id::text', current_setting('sc005.ano_a')),
   'DENY:42501',null,'permission denied for table anos_letivos');
 select pg_temp.check('C5-GESTOR-NAO-APAGA-PERIODO','5','gestor A',:GA,
   format('delete from public.periodos_letivos where ano_letivo_id = %L returning id::text', current_setting('sc005.ano_a')),
@@ -462,6 +470,182 @@ select pg_temp.assert_state('C9-NENHUMA-TURMA-LEGADA-VINCULADA','9',
   'no retroactive backfill');
 
 -- ---------------------------------------------------------------------------
+-- Criterion M: simultaneous calendars per offering (regular + EJA), overlap still
+-- forbidden inside the same offering, tenant isolation kept.
+-- ---------------------------------------------------------------------------
+select set_config('sc005.ano_eja', pg_temp.check('M-GESTOR-A-CRIA-EJA-SIMULTANEO-AO-REGULAR-2028','M','gestor A',:GA,
+  pg_temp.sql_ano_of('Ano Letivo 2028','2028-01-15','2028-12-20','semestral','eja'),'OK'), true) is not null as ano_eja;
+select pg_temp.check('M-LISTA-REGULAR-E-EJA-NO-MESMO-PERIODO','M','gestor A',:GA,
+  $q$select string_agg(nome || '|' || oferta || '|' || situacao, ',' order by oferta) from public.anos_letivos where data_inicio between '2028-01-01' and '2028-12-31'$q$,
+  'OK','Ano Letivo 2028|eja|planejamento,Ano Letivo 2028|regular|planejamento');
+select pg_temp.check('M-EJA-SOBREPOSTO-NA-MESMA-OFERTA','M','gestor A',:GA,
+  pg_temp.sql_ano_of('EJA 2028 bis','2028-06-01','2028-12-01','semestral','eja'),
+  'DENY:23514',null,'ano letivo sobreposto a outro ano letivo da mesma oferta nesta escola');
+select pg_temp.check('M-REGULAR-CONTINUA-SEM-SOBREPOSICAO','M','gestor A',:GA,
+  pg_temp.sql_ano_of('Regular extra','2028-03-01','2028-04-01','personalizado','regular'),
+  'DENY:23514',null,'ano letivo sobreposto a outro ano letivo da mesma oferta nesta escola');
+select pg_temp.check('M-NOME-DUPLICADO-NA-MESMA-OFERTA','M','gestor A',:GA,
+  pg_temp.sql_ano_of(' ano letivo  2028','2030-02-01','2030-12-01','semestral','eja'),
+  'DENY:23505',null,'ja existe ano letivo com este nome nesta oferta da escola');
+select pg_temp.check('M-OFERTA-INVALIDA','M','gestor A',:GA,
+  pg_temp.sql_ano_of('Ano X','2031-02-01','2031-12-01','semestral','xpto'),
+  'DENY:22023',null,'oferta do ano letivo invalida');
+select pg_temp.check('M-INSERT-DIRETO-OFERTA-FORA-DA-LISTA','M','gestor A',:GA,
+  format('insert into public.anos_letivos(tenant_id, nome, data_inicio, data_fim, regime, oferta) values (%L, %L, %L, %L, %L, %L) returning id::text',
+    'c1000000-0000-0000-0000-000000000001', 'Ano EJA maiusculo', '2032-02-01', '2032-12-01', 'semestral', 'EJA'),
+  'DENY:23514',null,'new row for relation "anos_letivos" violates check constraint "anos_letivos_oferta_ck"');
+select pg_temp.check('M-PERIODO-NO-CALENDARIO-EJA','M','gestor A',:GA,
+  pg_temp.sql_periodo(current_setting('sc005.ano_eja'),1,'1º semestre EJA','2028-01-15','2028-06-30'),'OK');
+select pg_temp.check('M-TURMA-EJA-COM-MESMO-NOME-CURSO-E-UNIDADE-DO-REGULAR','M','gestor A',:GA,
+  pg_temp.sql_turma(current_setting('sc005.ano_eja'),'c5000000-0000-0000-0000-000000000001','c2000000-0000-0000-0000-000000000001','6º Ano A'),'OK');
+select pg_temp.check('M-CADA-OFERTA-COM-SUA-TURMA','M','gestor A',:GA,
+  $q$select string_agg(a.oferta || ':' || t.nome, ',' order by a.oferta) from public.turmas t join public.anos_letivos a on a.id = t.ano_letivo_id where a.data_inicio between '2028-01-01' and '2028-12-31'$q$,
+  'OK','eja:6º Ano A,regular:6º Ano A');
+select pg_temp.check('M-GESTOR-B-CRIA-EJA-NAS-MESMAS-DATAS','M','gestor B',:GB,
+  pg_temp.sql_ano_of('Ano Letivo 2028','2028-01-15','2028-12-20','semestral','eja'),'OK');
+select pg_temp.check('M-GESTOR-B-NAO-VE-CALENDARIOS-DA-A','M','gestor B',:GB,
+  format($q$select count(*)::text from public.anos_letivos where id in (%L, %L)$q$, current_setting('sc005.ano_eja'), current_setting('sc005.ano_a_2028')),'OK','0');
+select pg_temp.check('M-GESTOR-B-NAO-CRIA-TURMA-NO-EJA-DA-A','M','gestor B',:GB,
+  pg_temp.sql_turma(current_setting('sc005.ano_eja'),'d5000000-0000-0000-0000-000000000001','d2000000-0000-0000-0000-000000000001','Intrusa EJA'),
+  'DENY:23514',null,'ano letivo nao encontrado nesta escola');
+
+-- ---------------------------------------------------------------------------
+-- Criterion E: controlled correction while planning; revalidation; blocked after.
+-- ---------------------------------------------------------------------------
+select set_config('sc005.p2029_2', (select id::text from public.periodos_letivos
+  where ano_letivo_id = current_setting('sc005.ano_a_2029')::uuid and ordem = 2), true) is not null as p2029_2;
+select pg_temp.check('E-GESTOR-A-CORRIGE-ANO-EM-PLANEJAMENTO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),' Ano Letivo  2029 (corrigido) ','2029-01-20','2029-12-20','trimestral','regular'),'OK','true');
+select pg_temp.assert_state('E-RASTRO-ANO-ATUALIZADO-POR-E-UPDATED-AT','E',
+  (select a.nome = 'Ano Letivo 2029 (corrigido)' and a.data_inicio = '2029-01-20' and a.data_fim = '2029-12-20'
+      and a.atualizado_por = 'c4000000-0000-0000-0000-000000000001' and a.criado_por = 'c4000000-0000-0000-0000-000000000001'
+      and a.updated_at >= a.created_at
+     from public.anos_letivos a where a.id = current_setting('sc005.ano_a_2029')::uuid),
+  'corrected values persisted; atualizado_por from the session; criado_por unchanged');
+select pg_temp.check('E-GESTOR-A-CORRIGE-PERIODO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_2'),'Segundo trimestre','2029-05-20','2029-08-31'),'OK','true');
+select pg_temp.assert_state('E-RASTRO-PERIODO-ATUALIZADO-POR','E',
+  (select p.nome = 'Segundo trimestre' and p.data_inicio = '2029-05-20' and p.ordem = 2
+      and p.atualizado_por = 'c4000000-0000-0000-0000-000000000001'
+     from public.periodos_letivos p where p.id = current_setting('sc005.p2029_2')::uuid),
+  'period corrected; ordem unchanged; atualizado_por from the session');
+select set_config('sc005.p2029_1', pg_temp.check('E-SETUP-1-TRIMESTRE','E','gestor A',:GA,
+  pg_temp.sql_periodo(current_setting('sc005.ano_a_2029'),1,'1º trimestre','2029-01-20','2029-05-10'),'OK'), true) is not null as p2029_1;
+select pg_temp.check('E-CORRECAO-PERIODO-SOBREPOSTO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_2'),'Segundo trimestre','2029-05-01','2029-08-31'),
+  'DENY:23514',null,'periodo sobreposto a outro periodo do mesmo ano letivo');
+select pg_temp.check('E-CORRECAO-PERIODO-FORA-DO-ANO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_2'),'Segundo trimestre','2029-05-20','2030-01-10'),
+  'DENY:23514',null,'periodo fora das datas do ano letivo');
+select pg_temp.check('E-CORRECAO-PERIODO-ORDEM-INCOERENTE','E','gestor A',:GA,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_1'),'1º trimestre','2029-09-01','2029-09-30'),
+  'DENY:23514',null,'ordem do periodo incoerente com as datas dos demais periodos');
+select pg_temp.check('E-CORRECAO-PERIODO-DATAS-INVERTIDAS','E','gestor A',:GA,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_1'),'1º trimestre','2029-05-10','2029-01-20'),
+  'DENY:22023',null,'datas do periodo invalidas');
+select pg_temp.check('E-CORRECAO-ANO-DEIXARIA-PERIODO-FORA','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'Ano Letivo 2029 (corrigido)','2029-02-01','2029-12-20','trimestral','regular'),
+  'DENY:23514',null,'datas do ano letivo deixariam periodos ou turmas fora do ano');
+select pg_temp.check('E-CORRECAO-ANO-DEIXARIA-TURMA-FORA','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2028'),'Ano Letivo 2028','2028-02-01','2028-11-30','semestral','regular'),
+  'DENY:23514',null,'datas do ano letivo deixariam periodos ou turmas fora do ano');
+select pg_temp.check('E-SETUP-3-TRIMESTRE','E','gestor A',:GA,
+  pg_temp.sql_periodo(current_setting('sc005.ano_a_2029'),3,'3º trimestre','2029-09-01','2029-12-20'),'OK');
+select pg_temp.check('E-CORRECAO-REGIME-INCOMPATIVEL-COM-PERIODOS','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'Ano Letivo 2029 (corrigido)','2029-01-20','2029-12-20','semestral','regular'),
+  'DENY:23514',null,'regime incompativel com os periodos ja cadastrados');
+select pg_temp.check('E-CORRECAO-OFERTA-CRIARIA-SOBREPOSICAO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_eja'),'EJA 2028','2028-01-15','2028-12-20','semestral','regular'),
+  'DENY:23514',null,'ano letivo sobreposto a outro ano letivo da mesma oferta nesta escola');
+select pg_temp.check('E-CORRECAO-NOME-DUPLICADO-NA-OFERTA','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'ano letivo 2028','2029-01-20','2029-12-20','trimestral','regular'),
+  'DENY:23505',null,'ja existe ano letivo com este nome nesta oferta da escola');
+select pg_temp.check('E-CORRECAO-OFERTA-INVALIDA','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'Ano Letivo 2029 (corrigido)','2029-01-20','2029-12-20','trimestral','xpto'),
+  'DENY:22023',null,'oferta do ano letivo invalida');
+select pg_temp.check('E-UPDATE-DIRETO-TAMBEM-REVALIDADO','E','gestor A',:GA,
+  format('update public.anos_letivos set data_inicio = %L where id = %L returning id::text', '2029-02-01', current_setting('sc005.ano_a_2029')),
+  'DENY:23514',null,'datas do ano letivo deixariam periodos ou turmas fora do ano');
+select pg_temp.check('E-UPDATE-DIRETO-ORDEM-NAO-CONFIGURAVEL','E','gestor A',:GA,
+  format('update public.periodos_letivos set ordem = 9 where id = %L returning id::text', current_setting('sc005.p2029_2')),
+  'DENY:42501',null,'permission denied for table periodos_letivos');
+select pg_temp.check('E-UPDATE-DIRETO-TENANT-NAO-CONFIGURAVEL','E','gestor A',:GA,
+  format('update public.anos_letivos set tenant_id = %L where id = %L returning id::text', 'd1000000-0000-0000-0000-000000000001', current_setting('sc005.ano_a_2029')),
+  'DENY:42501',null,'permission denied for table anos_letivos');
+-- Authorization negatives on the correction RPCs.
+select pg_temp.check('E-PROFESSOR-NAO-CORRIGE-ANO','E','prof A',:PA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'Prof','2029-01-20','2029-12-20','trimestral','regular'),
+  'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('E-PROFESSOR-UPDATE-DIRETO-SEM-EFEITO','E','prof A',:PA,
+  format('with x as (update public.periodos_letivos set nome = %L where id = %L returning 1) select count(*)::text from x', 'prof', current_setting('sc005.p2029_2')),
+  'OK','0');
+select pg_temp.check('E-ALUNO-NAO-CORRIGE-PERIODO','E','aluno A',:AL,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_2'),'Aluno','2029-05-20','2029-08-31'),
+  'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('E-ANON-NAO-CORRIGE-ANO','E','anon',:ANON,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'Anon','2029-01-20','2029-12-20','trimestral','regular'),
+  'DENY:42501',null,'permission denied for function corrigir_ano_letivo');
+select pg_temp.check('E-ANON-NAO-CORRIGE-PERIODO','E','anon',:ANON,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_2'),'Anon','2029-05-20','2029-08-31'),
+  'DENY:42501',null,'permission denied for function corrigir_periodo_letivo');
+select pg_temp.check('E-GESTOR-B-NAO-CORRIGE-ANO-DA-A','E','gestor B',:GB,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'Intruso','2029-01-20','2029-12-20','trimestral','regular'),
+  'DENY:23514',null,'ano letivo nao encontrado nesta escola');
+select pg_temp.check('E-GESTOR-B-NAO-CORRIGE-PERIODO-DA-A','E','gestor B',:GB,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_2'),'Intruso','2029-05-20','2029-08-31'),
+  'DENY:23514',null,'periodo letivo nao encontrado nesta escola');
+select pg_temp.check('E-GESTOR-B-UPDATE-DIRETO-PERIODO-DA-A-SEM-EFEITO','E','gestor B',:GB,
+  format('with x as (update public.periodos_letivos set nome = %L where id = %L returning 1) select count(*)::text from x', 'intruso', current_setting('sc005.p2029_2')),
+  'OK','0');
+-- Unfiltered UPDATE (reads no column, so only the UPDATE policy scopes it).
+do $massa$
+declare v_rows bigint := -1; v_state text := '';
+begin
+  begin
+    perform set_config('request.jwt.claim.sub', 'd3000000-0000-0000-0000-000000000001', true);
+    perform set_config('request.jwt.claims', json_build_object('sub','d3000000-0000-0000-0000-000000000001','role','authenticated')::text, true);
+    set local role authenticated;
+    update public.periodos_letivos set nome = 'em massa';
+    get diagnostics v_rows = row_count;
+  exception when others then
+    get stacked diagnostics v_state = returned_sqlstate;
+  end;
+  reset role;
+  perform set_config('request.jwt.claim.sub', '', true);
+  perform set_config('request.jwt.claims', '', true);
+  perform pg_temp.assert_state('E-GESTOR-B-UPDATE-EM-MASSA-NAO-ALCANCA-A','E',
+    v_state = '' and v_rows = 0 and not exists (select 1 from public.periodos_letivos where nome = 'em massa'),
+    format('unfiltered UPDATE by gestor B: rows=%s sqlstate=%s', v_rows, v_state));
+end $massa$;
+select pg_temp.assert_state('E-NEGATIVAS-NAO-ALTERARAM-NADA','E',
+  (select p.nome = 'Segundo trimestre' and p.data_inicio = '2029-05-20' and p.data_fim = '2029-08-31'
+     from public.periodos_letivos p where p.id = current_setting('sc005.p2029_2')::uuid)
+  and (select a.nome = 'Ano Letivo 2029 (corrigido)' and a.oferta = 'regular' and a.regime = 'trimestral'
+     from public.anos_letivos a where a.id = current_setting('sc005.ano_a_2029')::uuid),
+  'denied corrections left the rows unchanged');
+-- Corrections blocked once the calendar is running or closed.
+select pg_temp.check('E-SETUP-INICIA-2029','E','gestor A',:GA,pg_temp.sql_situacao(current_setting('sc005.ano_a_2029'),'em_andamento'),'OK','true');
+select pg_temp.check('E-EM-ANDAMENTO-BLOQUEIA-CORRECAO-DO-ANO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'Ano Letivo 2029 (outra)','2029-01-20','2029-12-20','trimestral','regular'),
+  'DENY:23514',null,'ano letivo so pode ser corrigido em planejamento');
+select pg_temp.check('E-EM-ANDAMENTO-BLOQUEIA-CORRECAO-DO-PERIODO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_2'),'Segundo trimestre','2029-05-21','2029-08-31'),
+  'DENY:23514',null,'periodo so pode ser corrigido com o ano em planejamento');
+select pg_temp.check('E-EM-ANDAMENTO-BLOQUEIA-UPDATE-DIRETO','E','gestor A',:GA,
+  format('update public.anos_letivos set nome = %L where id = %L returning id::text', 'Direto', current_setting('sc005.ano_a_2029')),
+  'DENY:23514',null,'ano letivo so pode ser corrigido em planejamento');
+select pg_temp.check('E-SETUP-ENCERRA-2029','E','gestor A',:GA,pg_temp.sql_situacao(current_setting('sc005.ano_a_2029'),'encerrado'),'OK','true');
+select pg_temp.check('E-ENCERRADO-BLOQUEIA-CORRECAO-DO-ANO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_ano(current_setting('sc005.ano_a_2029'),'Ano Letivo 2029 (outra)','2029-01-20','2029-12-20','trimestral','regular'),
+  'DENY:23514',null,'ano letivo encerrado nao pode ser alterado');
+select pg_temp.check('E-ENCERRADO-BLOQUEIA-CORRECAO-DO-PERIODO','E','gestor A',:GA,
+  pg_temp.sql_corrigir_periodo(current_setting('sc005.p2029_2'),'Segundo trimestre','2029-05-21','2029-08-31'),
+  'DENY:23514',null,'ano letivo encerrado nao aceita alteracao de periodos');
+select pg_temp.check('E-SEM-EXCLUSAO-DE-HISTORICO','E','gestor A',:GA,
+  format('delete from public.periodos_letivos where id = %L returning id::text', current_setting('sc005.p2029_2')),
+  'DENY:42501',null,'permission denied for table periodos_letivos');
+
+-- ---------------------------------------------------------------------------
 -- Evidence and gate.
 -- ---------------------------------------------------------------------------
 \echo 'SC-005 + criação de turmas (PR-PILOT-01):'
@@ -472,8 +656,8 @@ begin
   select count(*) filter (where result <> 'PASS'), count(*) into v_fail, v_total from sc005_qa;
   select string_agg(distinct criterion, ',' order by criterion) into v_crit from sc005_qa;
   if v_fail > 0 then raise exception 'SC005_PR_PILOT_01 gate: % of % checks failed', v_fail, v_total; end if;
-  if v_crit <> '1,2,3,4,5,6,7,8,9' then raise exception 'SC005_PR_PILOT_01 gate: criteria covered %', v_crit; end if;
-  if v_total <> 101 then raise exception 'SC005_PR_PILOT_01 gate: expected 101 checks, got %', v_total; end if;
+  if v_crit <> '1,2,3,4,5,6,7,8,9,E,M' then raise exception 'SC005_PR_PILOT_01 gate: criteria covered %', v_crit; end if;
+  if v_total <> 151 then raise exception 'SC005_PR_PILOT_01 gate: expected 151 checks, got %', v_total; end if;
   raise notice 'SC005_PR_PILOT_01: PASS (% checks, criteria %)', v_total, v_crit;
 end $gate$;
 rollback;

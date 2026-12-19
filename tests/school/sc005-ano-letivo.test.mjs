@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import {
+  OFERTAS, rotuloOferta, podeCorrigir,
   REGIMES, regimeInfo, rotuloSituacao, proximaSituacao, proximaOrdem, nomeSugeridoPeriodo,
   formatarData, validarAnoLetivo, validarPeriodo, validarTurma, mensagemErroAnoLetivo,
 } from "../../src/lib/anoLetivo.js";
@@ -16,6 +17,24 @@ test("regimes espelham os limites do banco (sem modalidade universal)", () => {
   assert.ok(migration.includes("CASE v_ano.regime WHEN 'bimestral' THEN 4 WHEN 'trimestral' THEN 3 WHEN 'semestral' THEN 2 ELSE 12 END"));
   assert.ok(migration.includes("regime IN ('bimestral', 'trimestral', 'semestral', 'personalizado')"));
   assert.equal(regimeInfo("mensal"), null);
+});
+
+test("ofertas espelham o CHECK da 053 (calendários simultâneos por oferta)", () => {
+  const ids = OFERTAS.map((o) => o.id);
+  assert.deepEqual(ids, ["regular", "eja", "tecnico", "contraturno", "livre", "graduacao", "pos"]);
+  const lista = ids.map((i) => `'${i}'`).join(", ");
+  assert.ok(migration.includes(`CHECK (oferta IN (${lista}))`), "CHECK da tabela");
+  assert.equal(migration.split(`p_oferta NOT IN (${lista})`).length, 3, "validação nas RPCs criar/corrigir");
+  assert.ok(migration.includes("a.tenant_id = NEW.tenant_id AND a.oferta = NEW.oferta AND a.id <> NEW.id"), "sobreposição por escola e oferta");
+  assert.ok(migration.includes("'kora.sc005.ano:' || NEW.tenant_id::text || ':' || NEW.oferta"), "lock por escola e oferta");
+  assert.equal(rotuloOferta("eja"), "EJA");
+});
+
+test("correção só em planejamento", () => {
+  assert.equal(podeCorrigir({ situacao: "planejamento" }), true);
+  assert.equal(podeCorrigir({ situacao: "em_andamento" }), false);
+  assert.equal(podeCorrigir({ situacao: "encerrado" }), false);
+  assert.equal(podeCorrigir(null), false);
 });
 
 test("situação só avança e encerrado é final", () => {
@@ -40,7 +59,8 @@ test("datas: formato local sem fuso", () => {
 });
 
 test("pré-validação orienta, mas não substitui o banco", () => {
-  assert.equal(validarAnoLetivo({ nome: "2027", dataInicio: "2027-02-01", dataFim: "2027-12-15", regime: "bimestral" }), null);
+  assert.equal(validarAnoLetivo({ nome: "2027", dataInicio: "2027-02-01", dataFim: "2027-12-15", regime: "bimestral", oferta: "regular" }), null);
+  assert.match(validarAnoLetivo({ nome: "2027", dataInicio: "2027-02-01", dataFim: "2027-12-15", regime: "bimestral", oferta: "EJA" }), /oferta/);
   assert.match(validarAnoLetivo({ nome: " ", dataInicio: "2027-02-01", dataFim: "2027-12-15", regime: "bimestral" }), /nome/);
   assert.match(validarAnoLetivo({ nome: "x", dataInicio: "2027-12-15", dataFim: "2027-02-01", regime: "bimestral" }), /depois/);
   const ano = { data_inicio: "2027-02-01", data_fim: "2027-12-15" };
@@ -82,4 +102,18 @@ test("criar turma pela API não toca em atribuições (SC-004 segue canônico)",
   const fn = migration.slice(migration.indexOf("CREATE OR REPLACE FUNCTION public.criar_turma("), migration.indexOf("REVOKE ALL ON FUNCTION public.criar_ano_letivo"));
   assert.ok(!/atribuicoes_academicas_professor|professores_turmas/.test(fn.replace(/--[^\n]*/g, "")), "criar_turma não escreve atribuições");
   assert.ok(/SECURITY INVOKER/.test(fn) && !/SECURITY DEFINER/.test(fn));
+});
+
+test("correções: RPCs INVOKER, sem DELETE e só colunas configuráveis no UPDATE", () => {
+  const api = fs.readFileSync(new URL("../../src/lib/api.js", import.meta.url), "utf8");
+  assert.ok(api.includes('supabase.rpc("corrigir_ano_letivo"') && api.includes('supabase.rpc("corrigir_periodo_letivo"'));
+  for (const nome of ["corrigir_ano_letivo", "corrigir_periodo_letivo"]) {
+    const i = migration.indexOf(`CREATE OR REPLACE FUNCTION public.${nome}(`);
+    const corpo = migration.slice(i, migration.indexOf("$$;", i));
+    assert.ok(/SECURITY INVOKER/.test(corpo) && !/SECURITY DEFINER/.test(corpo), nome);
+    assert.ok(corpo.includes("gestao ativa da escola requerida"), nome);
+  }
+  assert.ok(migration.includes("GRANT UPDATE (situacao, nome, data_inicio, data_fim, regime, oferta) ON TABLE public.anos_letivos TO authenticated;"));
+  assert.ok(migration.includes("GRANT UPDATE (nome, data_inicio, data_fim) ON TABLE public.periodos_letivos TO authenticated;"));
+  assert.ok(!/GRANT[^;]*DELETE/i.test(migration.replace(/--[^\n]*/g, "")), "nenhum DELETE concedido");
 });

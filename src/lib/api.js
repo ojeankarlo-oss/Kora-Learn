@@ -847,7 +847,7 @@ export async function revogarAtribuicaoProfessor(atribuicaoId) {
 export async function listarAnosLetivos() {
   const { data, error } = await supabase
     .from("anos_letivos")
-    .select("id, nome, data_inicio, data_fim, regime, situacao")
+    .select("id, nome, data_inicio, data_fim, regime, oferta, situacao")
     .order("data_inicio", { ascending: false });
   if (error) throw error;
   return data ?? [];
@@ -863,15 +863,41 @@ export async function listarPeriodosLetivos(anoLetivoId) {
   return data ?? [];
 }
 
-export async function criarAnoLetivo({ nome, dataInicio, dataFim, regime }) {
+export async function criarAnoLetivo({ nome, dataInicio, dataFim, regime, oferta }) {
   const { data, error } = await supabase.rpc("criar_ano_letivo", {
     p_nome: nome,
     p_data_inicio: dataInicio,
     p_data_fim: dataFim,
     p_regime: regime,
+    p_oferta: oferta,
   });
   if (error) throw error;
   return data;
+}
+
+// Correções só com o ano em planejamento (o banco revalida tudo e recusa depois).
+export async function corrigirAnoLetivo({ anoLetivoId, nome, dataInicio, dataFim, regime, oferta }) {
+  const { data, error } = await supabase.rpc("corrigir_ano_letivo", {
+    p_ano_letivo_id: anoLetivoId,
+    p_nome: nome,
+    p_data_inicio: dataInicio,
+    p_data_fim: dataFim,
+    p_regime: regime,
+    p_oferta: oferta,
+  });
+  if (error) throw error;
+  return data === true;
+}
+
+export async function corrigirPeriodoLetivo({ periodoId, nome, dataInicio, dataFim }) {
+  const { data, error } = await supabase.rpc("corrigir_periodo_letivo", {
+    p_periodo_id: periodoId,
+    p_nome: nome,
+    p_data_inicio: dataInicio,
+    p_data_fim: dataFim,
+  });
+  if (error) throw error;
+  return data === true;
 }
 
 export async function criarPeriodoLetivo({ anoLetivoId, ordem, nome, dataInicio, dataFim }) {
