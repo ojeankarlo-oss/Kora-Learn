@@ -56,8 +56,17 @@ gestor → `criar_turma(ano, curso, unidade, nome[, vagas, início, término])` 
 | Static verifiers (R58, auth-ACL, QA-M1-M3, ACL052) | CI | PASS |
 | Payments / encoding Node suites, build, lint, UTF-8 | CI | PASS |
 
-Criterion 10 (gestor UI creates and lists classes) is exercised by the ephemeral staging
-homologation (branch `staging/homologation-pr-pilot-01`, existing harness), see the PR.
+Remote evidence (disposable infrastructure only; no real Supabase, no real data):
+- **KORA Payments CI** on PR #19 (`supabase/postgres:15.14.1.167`), run `50538694299`: all steps success, including
+  `MIGRATION REPLAY: PASS (52 migrations)`, `SC005_PR_PILOT_01: PASS (101 checks, criteria 1–9)`, SC-004 R5.8
+  harness, SC-004 UI flow (76), SC-011 (40), PostgREST embeds, static verifiers, Payments suites, build, lint.
+- **Ephemeral staging homologation** (existing harness, branch `staging/homologation-pr-pilot-01` = this branch +
+  test-only harness additions), run `50538901885`: real GoTrue/PostgREST/Postgres stack, migrations 001–053.
+  - API: `tests/sc005/14-sc005-academic-year-classes.test.mjs` J1–J7 PASS; SQL QA 101/101 PASS on the stack.
+  - UI (criterion 10, Playwright): UI-S1 create year + period, UI-S2 create/list class + duplicate message,
+    UI-S3 new class offered for SC-004 assignment with no assignment created, UI-S4/S5 School A × School B — 5/5 PASS.
+  - Regression on the same stack: SEC-01..10, SC-004 API J1–J10 and UI, recovery/restart, reprovision checksum,
+    versioned SQL suites — `KORA STAGING HOMOLOGATION [pr-pilot-01]: ALL GATES PASS`.
 
 ## Reviewed deltas to frozen QA files
 
