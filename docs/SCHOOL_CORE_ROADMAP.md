@@ -13,20 +13,28 @@ Use these statuses: **CLOSED**, **AUDIT**, **GAP IDENTIFIED**, **IMPLEMENTATION*
 | SC-001 | Initial school-core audit | CLOSED |
 | SC-002 | Session, identity, and authority | CLOSED |
 | SC-003 | Cross-tenant academic integrity | CLOSED |
-| SC-004 | School configuration and teacher assignment | NOT STARTED |
-| SC-005 | Academic period, school year, and history | NOT STARTED |
+| SC-004 | School configuration and teacher assignment | QA — technical integration done; automated homologation functional; manual pilot validation pending |
+| SC-005 | Academic period, school year, and history | GAP IDENTIFIED — product gap, to prioritise |
 | SC-006 | Classes, subjects, and academic offerings | NOT STARTED |
 | SC-007 | Students | NOT STARTED |
-| SC-008 | Guardians and family relationships | NOT STARTED |
+| SC-008 | Guardians and family relationships | GAP IDENTIFIED — product gap, to prioritise |
 | SC-009 | Enrollment and academic relationships | NOT STARTED |
 | SC-010 | Attendance | NOT STARTED |
-| SC-011 | Assessments, authorization, and secrecy | NOT STARTED |
-| SC-012 | Grades and academic results | NOT STARTED |
+| SC-011 | Assessments, authorization, and secrecy | IMPLEMENTATION — historical failures under remediation (PILOT-READINESS-01) |
+| SC-012 | Grades and academic results | GAP IDENTIFIED — product gap, to prioritise |
 | SC-013 | Portals, documents, and final school workflows | NOT STARTED |
 | SC-014 | Automated end-to-end school homologation | NOT STARTED |
 | SC-015 | Student/payer relationship and financial completion | NOT STARTED |
 
 Canonical completion after SC-003: `9959819af0524fc1116e6664c8466fe38d9bf362`.
+
+## Pilot readiness status (PILOT-READINESS-01, 2026-12-19)
+
+No slice below is CLOSED: each keeps its real acceptance criteria.
+
+- **SC-004** — technical integration done (PR #10, #14, #17 on `main` `46735c7`); automated functional homologation on the ephemeral stack proven (staging run 50410842904: API J1–J10, QA SQL 76/76, UI-01..UI-10). Manual validation in a controlled pilot is still pending. The teacher Agenda stays disabled (section below). The legacy `professores_turmas` link grants nothing.
+- **SC-011** — historical failures were reproduced. Root causes: (1) legacy suite SEC-07 used a teacher with only the legacy link, so every teacher step was correctly denied; (2) product defect: a teacher could not create a question, because the client omitted `criado_por` and read the new row back in the same statement (`INSERT … RETURNING`), which the SELECT policy `teacher_question_scope` (046/048) cannot see. Fixed client-side in `src/lib/questoes.js` without any RLS/migration change; regression: `tests/school/sql/sc011_teacher_question_qa.sql` (40 checks) and `tests/school/sc011-questoes.test.mjs`. Remains open until the ephemeral homologation and the independent audit confirm it.
+- **SC-005, SC-008, SC-012** — product gaps to prioritise; not started in this sprint.
 
 ## Pending: teacher Agenda (avisos_turma) — Issue #13 decision
 
