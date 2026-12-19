@@ -111,3 +111,57 @@ test("UI-S5 gestor A não vê dados da Escola B na aba", async ({ page }) => {
   const text = await page.locator("body").innerText();
   for (const s of NOMES_B) expect(text, `gestor A exibiu "${s}"`).not.toContain(s);
 });
+
+// ---- P2 remediation (auditoria Manus)
+test("UI-S6 gestor A cria calendário EJA simultâneo ao regular pela tela", async ({ page }) => {
+  await login(page, "gestorA");
+  await abrirAba(page);
+  await page.getByLabel("Nome do ano letivo").fill(`${ANO} EJA`);
+  await page.getByLabel("Início do ano letivo").fill("2032-01-20");
+  await page.getByLabel("Término do ano letivo").fill("2032-12-20");
+  await page.getByLabel("Divisão do ano letivo").selectOption("semestral");
+  await page.getByLabel("Oferta do ano letivo").selectOption("eja");
+  await page.getByRole("button", { name: "Criar ano letivo" }).click();
+  await expect(page.getByText("Ano letivo criado ✓")).toBeVisible({ timeout: 15_000 });
+  const opcoes = await page.getByLabel("Ano letivo", { exact: true }).locator("option").allTextContents();
+  expect(opcoes.some((t) => t.startsWith(`${ANO} EJA · EJA`)), opcoes.join(" | ")).toBeTruthy();
+  expect(opcoes.some((t) => t.startsWith(`${ANO} · Ensino regular`)), opcoes.join(" | ")).toBeTruthy();
+  // Segundo EJA sobreposto: o banco recusa e a tela explica.
+  await page.getByLabel("Nome do ano letivo").fill(`${ANO} EJA bis`);
+  await page.getByLabel("Início do ano letivo").fill("2032-06-01");
+  await page.getByLabel("Término do ano letivo").fill("2032-07-01");
+  await page.getByLabel("Oferta do ano letivo").selectOption("eja");
+  await page.getByRole("button", { name: "Criar ano letivo" }).click();
+  await expect(page.getByText("As datas se sobrepõem a outro ano letivo da mesma oferta nesta escola.")).toBeVisible({ timeout: 15_000 });
+});
+
+test("UI-S7 gestor A corrige período e ano em planejamento; após iniciar não há correção", async ({ page }) => {
+  await login(page, "gestorA");
+  await abrirAba(page);
+  await selecionarAno(page, `${ANO} ·`);
+  await page.getByRole("button", { name: "Corrigir 1º bimestre" }).click();
+  await page.getByLabel("Corrigir término do período").fill("2032-04-20");
+  const rpc = page.waitForResponse((r) => r.url().includes("/rest/v1/rpc/corrigir_periodo_letivo"));
+  await page.getByRole("button", { name: "Salvar correção do período" }).click();
+  expect((await rpc).status(), "corrigir_periodo_letivo").toBe(200);
+  await expect(page.getByText("Período corrigido ✓")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("01/02/2032 a 20/04/2032")).toBeVisible();
+  await page.getByRole("button", { name: "Corrigir ano letivo" }).click();
+  await page.getByLabel("Corrigir término do ano letivo").fill("2032-12-18");
+  const rpcAno = page.waitForResponse((r) => r.url().includes("/rest/v1/rpc/corrigir_ano_letivo"));
+  await page.getByRole("button", { name: "Salvar correção do ano" }).click();
+  expect((await rpcAno).status(), "corrigir_ano_letivo").toBe(200);
+  await expect(page.getByText("Ano letivo corrigido ✓")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/01\/02\/2032 a 18\/12\/2032/)).toBeVisible();
+  // Correção que deixaria a turma fora do ano: o banco recusa e a tela explica.
+  await page.getByRole("button", { name: "Corrigir ano letivo" }).click();
+  await page.getByLabel("Corrigir término do ano letivo").fill("2032-10-01");
+  await page.getByRole("button", { name: "Salvar correção do ano" }).click();
+  await expect(page.getByText("As novas datas deixariam períodos ou turmas fora do ano letivo.")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Cancelar" }).click();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Iniciar ano letivo" }).click();
+  await expect(page.getByText("Ano letivo em andamento ✓")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Corrigir ano letivo" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Corrigir 1º bimestre" })).toHaveCount(0);
+});

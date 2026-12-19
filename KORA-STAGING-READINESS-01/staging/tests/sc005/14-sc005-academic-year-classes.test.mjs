@@ -24,9 +24,11 @@ function okData(res, label) {
 }
 
 // api.js (SC-005)
-const listarAnos = (c) => c.from("anos_letivos").select("id, nome, data_inicio, data_fim, regime, situacao").order("data_inicio", { ascending: false });
+const listarAnos = (c) => c.from("anos_letivos").select("id, nome, data_inicio, data_fim, regime, oferta, situacao").order("data_inicio", { ascending: false });
 const listarPeriodos = (c, ano) => c.from("periodos_letivos").select("id, ordem, nome, data_inicio, data_fim").eq("ano_letivo_id", ano).order("ordem");
-const criarAno = (c, nome, ini, fim, regime) => c.rpc("criar_ano_letivo", { p_nome: nome, p_data_inicio: ini, p_data_fim: fim, p_regime: regime });
+const criarAno = (c, nome, ini, fim, regime, oferta = "regular") => c.rpc("criar_ano_letivo", { p_nome: nome, p_data_inicio: ini, p_data_fim: fim, p_regime: regime, p_oferta: oferta });
+const corrigirAno = (c, ano, nome, ini, fim, regime, oferta) => c.rpc("corrigir_ano_letivo", { p_ano_letivo_id: ano, p_nome: nome, p_data_inicio: ini, p_data_fim: fim, p_regime: regime, p_oferta: oferta });
+const corrigirPeriodo = (c, id, nome, ini, fim) => c.rpc("corrigir_periodo_letivo", { p_periodo_id: id, p_nome: nome, p_data_inicio: ini, p_data_fim: fim });
 const criarPeriodo = (c, ano, ordem, nome, ini, fim) => c.rpc("criar_periodo_letivo", { p_ano_letivo_id: ano, p_ordem: ordem, p_nome: nome, p_data_inicio: ini, p_data_fim: fim });
 const situacao = (c, ano, s) => c.rpc("alterar_situacao_ano_letivo", { p_ano_letivo_id: ano, p_situacao: s });
 const listarTurmas = (c, ano) => c.from("turmas")
@@ -56,7 +58,7 @@ test("J2 datas inválidas e sobreposições são rejeitadas com a mensagem do co
   denied(await criarPeriodo(g, st.ano, 3, "sobreposto", "2031-06-01", "2031-07-15"), "23514", "periodo sobreposto a outro periodo do mesmo ano letivo", "período sobreposto");
   denied(await criarPeriodo(g, st.ano, 3, "fora", "2031-12-01", "2032-01-10"), "23514", "periodo fora das datas do ano letivo", "período fora do ano");
   denied(await criarPeriodo(g, st.ano, 5, "5º", "2031-11-01", "2031-11-10"), "23514", "ordem do periodo excede o regime bimestral do ano letivo", "ordem além do regime");
-  denied(await criarAno(g, "PR-PILOT-01 sobreposto", "2031-12-01", "2032-03-01", "semestral"), "23514", "ano letivo sobreposto a outro ano letivo desta escola", "ano sobreposto");
+  denied(await criarAno(g, "PR-PILOT-01 sobreposto", "2031-12-01", "2032-03-01", "semestral"), "23514", "ano letivo sobreposto a outro ano letivo da mesma oferta nesta escola", "ano sobreposto");
   denied(await criarAno(g, "PR-PILOT-01 invertido", "2033-12-01", "2033-02-01", "semestral"), "22023", "datas do ano letivo invalidas", "ano invertido");
 });
 
@@ -120,4 +122,52 @@ test("J7 encerrar preserva histórico e congela o ano; turma legada intacta", as
   assert.equal(okData(await listarTurmas(g, st.ano), "turmas do encerrado").length, 1);
   const legado = okData(await g.from("turmas").select("id, ano_letivo_id, nome").eq("id", A.turmaA1), "turma legada");
   assert.deepEqual(legado, [{ id: A.turmaA1, ano_letivo_id: null, nome: M.turmas.A1.nome }]);
+});
+
+// ---- P2 remediation (auditoria Manus): calendários por oferta e correção no planejamento.
+test("J8 regular e EJA simultâneos; sobreposição só é barrada dentro da mesma oferta", async () => {
+  const g = await as("gestorA");
+  st.reg = okData(await criarAno(g, "PR-PILOT-01 API 2034", "2034-02-01", "2034-12-15", "bimestral", "regular"), "regular 2034");
+  st.eja = okData(await criarAno(g, "PR-PILOT-01 API 2034", "2034-01-20", "2034-12-20", "semestral", "eja"), "EJA 2034 simultâneo");
+  denied(await criarAno(g, "PR-PILOT-01 EJA bis", "2034-06-01", "2034-07-01", "personalizado", "eja"), "23514",
+    "ano letivo sobreposto a outro ano letivo da mesma oferta nesta escola", "EJA sobreposto");
+  denied(await criarAno(g, "PR-PILOT-01 X", "2036-02-01", "2036-12-01", "semestral", "xpto"), "22023", "oferta do ano letivo invalida", "oferta inválida");
+  const reg = okData(await criarTurma(g, st.reg, A.curso, A.unidade, "PR-PILOT-01 Turma simultânea"), "turma regular");
+  const eja = okData(await criarTurma(g, st.eja, A.curso, A.unidade, "PR-PILOT-01 Turma simultânea"), "turma EJA");
+  assert.notEqual(reg, eja);
+  const anos = okData(await listarAnos(g), "anos").filter((a) => [st.reg, st.eja].includes(a.id)).map((a) => a.oferta).sort();
+  assert.deepEqual(anos, ["eja", "regular"]);
+  const gb = await as("gestorB");
+  okData(await criarAno(gb, "PR-PILOT-01 API 2034", "2034-01-20", "2034-12-20", "semestral", "eja"), "B com as mesmas datas EJA");
+  assert.ok(!okData(await listarAnos(gb), "anos B").some((a) => [st.reg, st.eja].includes(a.id)), "B viu calendários da A");
+  denied(await criarTurma(gb, st.eja, B.curso, B.unidade, "Intrusa"), "23514", "ano letivo nao encontrado nesta escola", "B usa EJA da A");
+});
+
+test("J9 correção no planejamento, revalidação e negativas de autorização", async () => {
+  const g = await as("gestorA");
+  st.per = okData(await criarPeriodo(g, st.reg, 1, "1º bimestre", "2034-02-01", "2034-04-10"), "período 1");
+  assert.equal(okData(await corrigirPeriodo(g, st.per, "1º bimestre (corrigido)", "2034-02-01", "2034-04-15"), "corrige período"), true);
+  assert.equal(okData(await corrigirAno(g, st.reg, "PR-PILOT-01 API 2034 (corrigido)", "2034-02-01", "2034-12-18", "bimestral", "regular"), "corrige ano"), true);
+  const ps = okData(await listarPeriodos(g, st.reg), "períodos");
+  assert.deepEqual(ps.map((p) => [p.nome, p.data_fim]), [["1º bimestre (corrigido)", "2034-04-15"]]);
+  denied(await corrigirAno(g, st.reg, "PR-PILOT-01 API 2034 (corrigido)", "2034-03-01", "2034-12-18", "bimestral", "regular"), "23514",
+    "datas do ano letivo deixariam periodos ou turmas fora do ano", "ano deixaria período fora");
+  denied(await corrigirAno(g, st.reg, "PR-PILOT-01 API 2034 (corrigido)", "2034-02-01", "2034-12-18", "bimestral", "eja"), "23514",
+    "ano letivo sobreposto a outro ano letivo da mesma oferta nesta escola", "troca de oferta sobreposta");
+  denied(await corrigirPeriodo(g, st.per, "fora", "2034-01-01", "2034-04-15"), "23514", "periodo fora das datas do ano letivo", "período fora");
+  denied(await corrigirAno(await as("profA1"), st.reg, "prof", "2034-02-01", "2034-12-18", "bimestral", "regular"), "42501", GESTAO, "professor corrige ano");
+  denied(await corrigirPeriodo(await as("alunoA1"), st.per, "aluno", "2034-02-01", "2034-04-15"), "42501", GESTAO, "aluno corrige período");
+  denied(await corrigirAno(anon(), st.reg, "anon", "2034-02-01", "2034-12-18", "bimestral", "regular"), "42501", "permission denied for function corrigir_ano_letivo", "anon corrige ano");
+  denied(await corrigirPeriodo(anon(), st.per, "anon", "2034-02-01", "2034-04-15"), "42501", "permission denied for function corrigir_periodo_letivo", "anon corrige período");
+  const gb = await as("gestorB");
+  denied(await corrigirAno(gb, st.reg, "B", "2034-02-01", "2034-12-18", "bimestral", "regular"), "23514", "ano letivo nao encontrado nesta escola", "B corrige ano da A");
+  denied(await corrigirPeriodo(gb, st.per, "B", "2034-02-01", "2034-04-15"), "23514", "periodo letivo nao encontrado nesta escola", "B corrige período da A");
+  assert.deepEqual(okData(await gb.from("periodos_letivos").update({ nome: "B" }).eq("id", st.per).select("id"), "update direto B"), []);
+  assert.equal(okData(await situacao(g, st.reg, "em_andamento"), "inicia"), true);
+  denied(await corrigirAno(g, st.reg, "outro", "2034-02-01", "2034-12-18", "bimestral", "regular"), "23514", "ano letivo so pode ser corrigido em planejamento", "corrige em andamento");
+  denied(await corrigirPeriodo(g, st.per, "outro", "2034-02-01", "2034-04-15"), "23514", "periodo so pode ser corrigido com o ano em planejamento", "corrige período em andamento");
+  assert.equal(okData(await situacao(g, st.reg, "encerrado"), "encerra"), true);
+  denied(await corrigirAno(g, st.reg, "outro", "2034-02-01", "2034-12-18", "bimestral", "regular"), "23514", "ano letivo encerrado nao pode ser alterado", "corrige encerrado");
+  const del = await g.from("periodos_letivos").delete().eq("id", st.per).select("id");
+  assert.ok(del.error && del.error.code === "42501", `DELETE deveria ser negado (${del.error?.code} ${JSON.stringify(del.data)})`);
 });
