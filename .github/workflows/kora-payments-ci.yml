@@ -355,6 +355,19 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc004_ui_assignment_flow_qa.sql
           node --test tests/school/sc004-ui-atribuicoes.test.mjs
 
+      - name: Check PostgREST embeds against the migrated FK catalog (Issue 15)
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -At -F'|' -f tests/school/sql/postgrest_fk_catalog.sql > "$RUNNER_TEMP/postgrest-fks.txt"
+          node --test tests/school/postgrest-embeds.test.mjs
+          node scripts/check-postgrest-embeds.mjs --fks "$RUNNER_TEMP/postgrest-fks.txt" src
+          sed 's/!turmas_curso_tenant_fk_sc003//' src/lib/api.js > "$RUNNER_TEMP/api-embed-mutant.js"
+          if node scripts/check-postgrest-embeds.mjs --fks "$RUNNER_TEMP/postgrest-fks.txt" "$RUNNER_TEMP/api-embed-mutant.js"; then
+            echo 'POSTGREST_EMBED_COUNTERPROOF: FAIL'
+            exit 1
+          fi
+          echo 'POSTGREST_EMBED_COUNTERPROOF: PASS'
+
       - name: Run SC-004 R5.8 homologated harness (isolated container)
         shell: bash
         run: |

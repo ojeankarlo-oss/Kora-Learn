@@ -85,14 +85,14 @@ export async function meusCursos(usuarioId) {
     .from("matriculas")
     .select(`
       id, situacao, unidade_id,
-      unidade:unidades ( id, nome ),
-      curso:cursos (
+      unidade:unidades!matriculas_unidade_tenant_fk_sc003 ( id, nome ),
+      curso:cursos!matriculas_curso_tenant_fk_sc003 (
         id, nome, imagem_url,
-        disciplinas (
+        disciplinas!disciplinas_curso_tenant_fk_sc003 (
           id, nome, ordem,
-          aulas (
+          aulas!aulas_disciplina_tenant_fk_sc003 (
             id, titulo, tipo, url_video, duracao_seg, ordem,
-            progresso:progresso_aulas ( concluida, percentual_assistido )
+            progresso:progresso_aulas!progresso_aula_tenant_fk_sc003 ( concluida, percentual_assistido )
           )
         )
       )
@@ -170,7 +170,7 @@ export async function listarCursos() {
 export async function listarLeads(unidadeId) {
   let query = supabase
     .from("leads")
-    .select("id, nome, email, telefone, origem, situacao, created_at, unidade_id, tem_necessidade_especifica, necessidades_especificas, curso:cursos(nome), unidade:unidades(id, nome)")
+    .select("id, nome, email, telefone, origem, situacao, created_at, unidade_id, tem_necessidade_especifica, necessidades_especificas, curso:cursos!leads_curso_tenant_fk_sc003(nome), unidade:unidades!leads_unidade_tenant_fk_sc003(id, nome)")
     .order("created_at", { ascending: false })
     .limit(50);
   if (unidadeId) query = query.eq("unidade_id", unidadeId);
@@ -182,7 +182,7 @@ export async function listarLeads(unidadeId) {
 export async function listarMatriculas(unidadeId) {
   let query = supabase
     .from("matriculas")
-    .select("id, situacao, data_matricula, created_at, unidade_id, aluno:usuarios(id, nome, email, telefone, tem_necessidade_especifica, necessidades_especificas), curso:cursos(id, nome), unidade:unidades(id, nome)")
+    .select("id, situacao, data_matricula, created_at, unidade_id, aluno:usuarios!matriculas_usuario_tenant_fk_sc003(id, nome, email, telefone, tem_necessidade_especifica, necessidades_especificas), curso:cursos!matriculas_curso_tenant_fk_sc003(id, nome), unidade:unidades!matriculas_unidade_tenant_fk_sc003(id, nome)")
     .order("created_at", { ascending: false })
     .limit(200);
   if (unidadeId) query = query.eq("unidade_id", unidadeId);
@@ -847,7 +847,7 @@ export async function minhasTurmasParaChamada() {
   if (souStaffGestor) {
     const { data, error } = await supabase
       .from("turmas")
-      .select("id, nome, curso:cursos(id, nome, disciplinas(id, nome, ordem))")
+      .select("id, nome, curso:cursos!turmas_curso_tenant_fk_sc003(id, nome, disciplinas!disciplinas_curso_tenant_fk_sc003(id, nome, ordem))")
       .eq("ativa", true)
       .order("nome");
     if (error) throw error;
@@ -904,7 +904,7 @@ export async function atribuicaoAtiva(atribuicaoId) {
 export async function alunosDaTurma(turmaId) {
   const { data, error } = await supabase
     .from("matriculas")
-    .select("usuario:usuarios(id, nome)")
+    .select("usuario:usuarios!matriculas_usuario_tenant_fk_sc003(id, nome)")
     .eq("turma_id", turmaId)
     .eq("situacao", "ativa");
   if (error) throw error;
@@ -941,7 +941,7 @@ export async function lancarPresencas(registroAulaId, listaPresencas) {
 export async function historicoAulasTurma(turmaId) {
   const { data, error } = await supabase
     .from("registros_aula")
-    .select("id, data_aula, tipo, ambiente, observacao, presencas(situacao)")
+    .select("id, data_aula, tipo, ambiente, observacao, presencas!presencas_registro_tenant_fk_sc003(situacao)")
     .eq("turma_id", turmaId)
     .order("data_aula", { ascending: false })
     .limit(50);
@@ -1185,7 +1185,7 @@ export async function criarQuestao({ tenantId, disciplinaId, enunciado, tipo, di
 export async function listarAvaliacoesDisciplina(disciplinaId) {
   const { data, error } = await supabase
     .from("avaliacoes")
-    .select("id, curso_id, disciplina_id, turma_id, titulo, descricao, situacao, modo_aplicacao, regra_liberacao, intervalo_dias, tentativas_permitidas, nota_minima, expira_em_dias, quantidade_questoes, disponivel_em, avaliacao_questoes(questao_id, ordem)")
+    .select("id, curso_id, disciplina_id, turma_id, titulo, descricao, situacao, modo_aplicacao, regra_liberacao, intervalo_dias, tentativas_permitidas, nota_minima, expira_em_dias, quantidade_questoes, disponivel_em, avaliacao_questoes!avaliacao_questoes_avaliacao_tenant_fk_sc003(questao_id, ordem)")
     .eq("disciplina_id", disciplinaId)
     .order("created_at", { ascending: false });
   if (error) throw error;
@@ -1304,7 +1304,7 @@ export async function criarQuiz({ tenantId, cursoId, disciplinaId, turmaId, titu
 export async function tentativasAvaliacao(avaliacaoId) {
   const { data, error } = await supabase
     .from("avaliacao_tentativas")
-    .select("id, avaliacao_id, matricula_id, usuario_id, numero_tentativa, situacao, iniciada_em, enviada_em, nota, nota_maxima, percentual, aprovada, avaliacao_respostas(id, questao_id, resposta_texto, alternativa_id, pontos_obtidos, corrigida, comentario)")
+    .select("id, avaliacao_id, matricula_id, usuario_id, numero_tentativa, situacao, iniciada_em, enviada_em, nota, nota_maxima, percentual, aprovada, avaliacao_respostas!respostas_tentativa_tenant_fk_sc003(id, questao_id, resposta_texto, alternativa_id, pontos_obtidos, corrigida, comentario)")
     .eq("avaliacao_id", avaliacaoId)
     .order("created_at", { ascending: false });
   if (error) throw error;
@@ -1406,12 +1406,12 @@ export async function materiaisEAvisosDoAluno() {
   const [materiaisRes, avisosRes] = await Promise.all([
     supabase
       .from("materiais_professor")
-      .select("id, tipo, titulo, descricao, url, turma_id, created_at, turma:turmas(nome)")
+      .select("id, tipo, titulo, descricao, url, turma_id, created_at, turma:turmas!materiais_prof_turma_tenant_fk_sc003(nome)")
       .in("turma_id", turmaIds)
       .order("created_at", { ascending: false }),
     supabase
       .from("avisos_turma")
-      .select("id, tipo, titulo, descricao, data_evento, turma_id, created_at, turma:turmas(nome)")
+      .select("id, tipo, titulo, descricao, data_evento, turma_id, created_at, turma:turmas!avisos_turma_turma_tenant_fk_sc003(nome)")
       .in("turma_id", turmaIds)
       .order("data_evento", { ascending: true, nullsFirst: false })
       .order("created_at", { ascending: false }),
