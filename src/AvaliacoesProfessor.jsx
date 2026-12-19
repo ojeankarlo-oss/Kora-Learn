@@ -114,6 +114,7 @@ export default function AvaliacoesProfessor({ perfil, turma, T, toast }) {
       await criarQuestao({
         tenantId: perfil.tenant_id,
         disciplinaId: turma.disciplinaId,
+        criadoPor: perfil.id,
         enunciado: questaoEnunciado.trim(),
         tipo: questaoTipo,
         dificuldade: questaoDificuldade,

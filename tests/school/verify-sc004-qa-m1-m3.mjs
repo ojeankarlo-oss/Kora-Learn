@@ -37,7 +37,9 @@ const [wfWithoutStatic,staticStep]=cutStep(wfWithoutAcl,'Run static SC-004 and A
 // Issue #13 (stacked on PR #10): one reviewed UI assignment flow step.
 const [wfWithoutUi,uiStep]=cutStep(wfWithoutStatic,'Run SC-004 UI assignment flow tests (Issue 13)');
 // Issue #15: one reviewed PostgREST embed gate step (real FK catalog + counterproof).
-const [wfRest,embedStep]=cutStep(wfWithoutUi,'Check PostgREST embeds against the migrated FK catalog (Issue 15)');
+const [wfWithoutEmbed,embedStep]=cutStep(wfWithoutUi,'Check PostgREST embeds against the migrated FK catalog (Issue 15)');
+// PILOT-READINESS-01: one reviewed SC-011 question/assessment flow step.
+const [wfRest,sc011Step]=cutStep(wfWithoutEmbed,'Run SC-011 teacher question and assessment flow tests (PILOT-READINESS-01)');
 assert.equal(wfRest,git('show',workflowBase+':'+wfPath).replaceAll('\r\n','\n'));
 assert(wf.indexOf(aclStep)<wf.indexOf('      - name: Validate and replay canonical migrations\n'));
 for(const token of ['CREATE DATABASE $db TEMPLATE kora_ci','tests/security/sql/acl052_snapshot.sql',
@@ -60,7 +62,11 @@ assert.equal(embedStep,'      - name: Check PostgREST embeds against the migrate
   +"            echo 'POSTGREST_EMBED_COUNTERPROOF: FAIL'\n"
   +'            exit 1\n          fi\n'
   +"          echo 'POSTGREST_EMBED_COUNTERPROOF: PASS'\n\n");
-for(const step of [aclStep,staticStep,uiStep,embedStep]){
+assert(wf.indexOf(sc011Step)>wf.indexOf('      - name: Validate and replay canonical migrations\n'));
+assert.equal(sc011Step,'      - name: Run SC-011 teacher question and assessment flow tests (PILOT-READINESS-01)\n        run: |\n          set -euo pipefail\n'
+  +'          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc011_teacher_question_qa.sql\n'
+  +'          node --test tests/school/sc011-questoes.test.mjs\n\n');
+for(const step of [aclStep,staticStep,uiStep,embedStep,sc011Step]){
   assert(!/\|\|\s*(true|:)\b|continue-on-error|exit 0/.test(step),'052 steps must not swallow failures');
 }
 assert(/^          set -euo pipefail$/m.test(aclStep));
