@@ -355,6 +355,12 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc004_ui_assignment_flow_qa.sql
           node --test tests/school/sc004-ui-atribuicoes.test.mjs
 
+      - name: Run SC-011 teacher question and assessment flow tests (PILOT-READINESS-01)
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc011_teacher_question_qa.sql
+          node --test tests/school/sc011-questoes.test.mjs
+
       - name: Check PostgREST embeds against the migrated FK catalog (Issue 15)
         run: |
           set -euo pipefail
