@@ -838,6 +838,87 @@ export async function revogarAtribuicaoProfessor(atribuicaoId) {
   return true;
 }
 
+/* ---------------- SC-005: ANO / PERÍODOS LETIVOS E TURMAS (PR-PILOT-01) ----------------
+   Leitura sujeita à RLS da migration 053 (somente a gestão da própria escola).
+   Escrita só pelas RPCs criar_ano_letivo, criar_periodo_letivo,
+   alterar_situacao_ano_letivo e criar_turma: o banco deriva a escola da sessão
+   e valida datas, sobreposição, ordem e vínculos. Criar turma não atribui
+   professor: isso continua em criarAtribuicaoProfessor (SC-004). */
+export async function listarAnosLetivos() {
+  const { data, error } = await supabase
+    .from("anos_letivos")
+    .select("id, nome, data_inicio, data_fim, regime, situacao")
+    .order("data_inicio", { ascending: false });
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function listarPeriodosLetivos(anoLetivoId) {
+  const { data, error } = await supabase
+    .from("periodos_letivos")
+    .select("id, ordem, nome, data_inicio, data_fim")
+    .eq("ano_letivo_id", anoLetivoId)
+    .order("ordem");
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function criarAnoLetivo({ nome, dataInicio, dataFim, regime }) {
+  const { data, error } = await supabase.rpc("criar_ano_letivo", {
+    p_nome: nome,
+    p_data_inicio: dataInicio,
+    p_data_fim: dataFim,
+    p_regime: regime,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function criarPeriodoLetivo({ anoLetivoId, ordem, nome, dataInicio, dataFim }) {
+  const { data, error } = await supabase.rpc("criar_periodo_letivo", {
+    p_ano_letivo_id: anoLetivoId,
+    p_ordem: ordem,
+    p_nome: nome,
+    p_data_inicio: dataInicio,
+    p_data_fim: dataFim,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function alterarSituacaoAnoLetivo(anoLetivoId, situacao) {
+  const { data, error } = await supabase.rpc("alterar_situacao_ano_letivo", {
+    p_ano_letivo_id: anoLetivoId,
+    p_situacao: situacao,
+  });
+  if (error) throw error;
+  return data === true;
+}
+
+export async function listarTurmasDoAnoLetivo(anoLetivoId) {
+  const { data, error } = await supabase
+    .from("turmas")
+    .select("id, nome, ativa, max_alunos, data_inicio, data_fim, curso:cursos!turmas_curso_tenant_fk_sc003(id, nome), unidade:unidades!turmas_unidade_tenant_fk_sc003(id, nome)")
+    .eq("ano_letivo_id", anoLetivoId)
+    .order("nome");
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function criarTurma({ anoLetivoId, cursoId, unidadeId, nome, maxAlunos, dataInicio, dataFim }) {
+  const { data, error } = await supabase.rpc("criar_turma", {
+    p_ano_letivo_id: anoLetivoId,
+    p_curso_id: cursoId,
+    p_unidade_id: unidadeId,
+    p_nome: nome,
+    p_max_alunos: maxAlunos === "" || maxAlunos == null ? null : Number(maxAlunos),
+    p_data_inicio: dataInicio || null,
+    p_data_fim: dataFim || null,
+  });
+  if (error) throw error;
+  return data;
+}
+
 // Opções de chamada do usuário logado (uma por turma+disciplina).
 // Gestor/super_admin: todas as turmas ativas do tenant (1ª disciplina do curso).
 // Professor: somente as atribuições canônicas ativas (my_teacher_assignments).

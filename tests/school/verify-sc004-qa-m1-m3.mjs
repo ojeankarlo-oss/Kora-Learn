@@ -13,12 +13,14 @@ const sql=read(sqlPath), before=original(sqlPath);
 // reviewed deltas. A/B and C/D stay byte-identical to base.
 assert.equal(git('diff','--name-only',base,'--',
   'tests/school/sql/sc004_ab_qa.sql','tests/school/sql/sc004_cd_mutation_qa.sql').trim(),'');
-// Migrations 001-051 unchanged; the only delta since base is the new 052.
+// Migrations 001-051 unchanged; the only deltas since base are the new 052 and,
+// with PR-PILOT-01, the new 053 (SC-005 school year + official class creation).
 const acl052='052_kora_platform_least_privilege_table_acl.sql';
+const sc005='053_kora_school_sc005_academic_year_classes.sql';
 assert.equal(git('diff','--name-status',base,'--','supabase/migrations').trim(),
-  'A\tsupabase/migrations/'+acl052);
+  'A\tsupabase/migrations/'+acl052+'\nA\tsupabase/migrations/'+sc005);
 const inventoryPath='tests/school/sc004-r58-migrations.txt';
-assert.equal(read(inventoryPath),original(inventoryPath)+acl052+'\n');
+assert.equal(read(inventoryPath),original(inventoryPath)+acl052+'\n'+sc005+'\n');
 // Workflows are frozen at the independently audited PR #10 HEAD; only the two
 // reviewed 052 steps may be added, and nothing else may change.
 const workflowBase='95c3d8f932a72131a6ad52f4f08e5d229a708a7b';
@@ -39,7 +41,9 @@ const [wfWithoutUi,uiStep]=cutStep(wfWithoutStatic,'Run SC-004 UI assignment flo
 // Issue #15: one reviewed PostgREST embed gate step (real FK catalog + counterproof).
 const [wfWithoutEmbed,embedStep]=cutStep(wfWithoutUi,'Check PostgREST embeds against the migrated FK catalog (Issue 15)');
 // PILOT-READINESS-01: one reviewed SC-011 question/assessment flow step.
-const [wfRest,sc011Step]=cutStep(wfWithoutEmbed,'Run SC-011 teacher question and assessment flow tests (PILOT-READINESS-01)');
+const [wfWithoutSc011,sc011Step]=cutStep(wfWithoutEmbed,'Run SC-011 teacher question and assessment flow tests (PILOT-READINESS-01)');
+// PR-PILOT-01: one reviewed SC-005 school year / class creation step.
+const [wfRest,sc005Step]=cutStep(wfWithoutSc011,'Run SC-005 academic year and class creation tests (PR-PILOT-01)');
 assert.equal(wfRest,git('show',workflowBase+':'+wfPath).replaceAll('\r\n','\n'));
 assert(wf.indexOf(aclStep)<wf.indexOf('      - name: Validate and replay canonical migrations\n'));
 for(const token of ['CREATE DATABASE $db TEMPLATE kora_ci','tests/security/sql/acl052_snapshot.sql',
@@ -66,7 +70,11 @@ assert(wf.indexOf(sc011Step)>wf.indexOf('      - name: Validate and replay canon
 assert.equal(sc011Step,'      - name: Run SC-011 teacher question and assessment flow tests (PILOT-READINESS-01)\n        run: |\n          set -euo pipefail\n'
   +'          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc011_teacher_question_qa.sql\n'
   +'          node --test tests/school/sc011-questoes.test.mjs\n\n');
-for(const step of [aclStep,staticStep,uiStep,embedStep,sc011Step]){
+assert(wf.indexOf(sc005Step)>wf.indexOf('      - name: Validate and replay canonical migrations\n'));
+assert.equal(sc005Step,'      - name: Run SC-005 academic year and class creation tests (PR-PILOT-01)\n        run: |\n          set -euo pipefail\n'
+  +'          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc005_pr_pilot_01_qa.sql\n'
+  +'          node --test tests/school/sc005-ano-letivo.test.mjs\n\n');
+for(const step of [aclStep,staticStep,uiStep,embedStep,sc011Step,sc005Step]){
   assert(!/\|\|\s*(true|:)\b|continue-on-error|exit 0/.test(step),'052 steps must not swallow failures');
 }
 assert(/^          set -euo pipefail$/m.test(aclStep));
@@ -79,12 +87,12 @@ for(const v of ['verify-sc004-r58.mjs','verify-sc004-auth-acl.mjs','verify-sc004
   assert(staticStep.includes('node tests/school/'+v),v);
 assert(staticStep.includes('node tests/security/verify-acl052.mjs'));
 // The runner freeze admits only the reviewed socket-to-loopback readiness delta
-// and the 50 -> 51 canonical inventory count introduced with 052.
+// and the canonical inventory count: 50 -> 51 with 052, 51 -> 52 with 053 (PR-PILOT-01).
 const runnerPath='tests/school/run-sc004-r58.sh';
 const oldReady='pg_isready -U supabase_admin -d kora_ci';
 const tcpReady='pg_isready -h 127.0.0.1 -p 5432 -U supabase_admin -d kora_ci';
 const oldCount="[[ ${#migrations[@]} == 50 && ${#expected_migrations[@]} == 50 ]] || {\n  echo 'BLOCKED: expected 49 historical migrations plus SC004 ACL migration 051' >&2; exit 2;";
-const newCount="[[ ${#migrations[@]} == 51 && ${#expected_migrations[@]} == 51 ]] || {\n  echo 'BLOCKED: expected 50 historical migrations plus least-privilege ACL migration 052' >&2; exit 2;";
+const newCount="[[ ${#migrations[@]} == 52 && ${#expected_migrations[@]} == 52 ]] || {\n  echo 'BLOCKED: expected 51 historical migrations plus SC-005 migration 053' >&2; exit 2;";
 assert.equal(original(runnerPath).split(oldReady).length,2);
 assert.equal(original(runnerPath).split(oldCount).length,2);
 assert.equal(read(runnerPath),original(runnerPath).replace(oldReady,tcpReady).replace(oldCount,newCount));
@@ -140,4 +148,4 @@ assert(setup.includes('raw diagnostic suppressed'));
 console.log(JSON.stringify({result:'STATIC PASS',base,m1:'PASS/DENY -> FAIL/ALLOW -> PASS/DENY assertions prepared',
   m2:'MEMBER vs USAGE and rolled-back QA-only NOINHERIT fixture',m3:'maximum 10 passwordless probes; only pre-reload success is retried',
   retainedR58NormalRows:13,frozenCDMutationGroups:22,m20:'INVALID',runtime:'NOT RUN',blocker1:'FIXED (static); runtime NOT RUN',
-  rebaseline:{migrations:'001-051 unchanged; +'+acl052,workflowBase,runnerDeltas:['loopback readiness','50->51 inventory']}},null,2));
+  rebaseline:{migrations:'001-051 unchanged; +'+acl052+' +'+sc005,workflowBase,runnerDeltas:['loopback readiness','50->52 inventory']}},null,2));

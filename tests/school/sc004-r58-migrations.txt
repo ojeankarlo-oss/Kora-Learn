@@ -49,3 +49,4 @@
 050_kora_school_sc004_r54_deterministic_c1.sql
 051_kora_school_sc004_trigger_execute_acl.sql
 052_kora_platform_least_privilege_table_acl.sql
+053_kora_school_sc005_academic_year_classes.sql

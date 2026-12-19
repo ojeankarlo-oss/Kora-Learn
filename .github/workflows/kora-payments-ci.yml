@@ -361,6 +361,12 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc011_teacher_question_qa.sql
           node --test tests/school/sc011-questoes.test.mjs
 
+      - name: Run SC-005 academic year and class creation tests (PR-PILOT-01)
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc005_pr_pilot_01_qa.sql
+          node --test tests/school/sc005-ano-letivo.test.mjs
+
       - name: Check PostgREST embeds against the migrated FK catalog (Issue 15)
         run: |
           set -euo pipefail
