@@ -1,7 +1,7 @@
 // SEC-02 — Isolamento entre instituições (REAL via PostgREST/RPC com sessões sintéticas).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ids, as, ok, expectEmpty, expectRows, expectError, expectNoRowsAffected, expectRpcError, RLS_DENIED, RUN_ID } from "./lib/harness.mjs";
+import { M, ids, as, ok, expectEmpty, expectRows, expectError, expectNoRowsAffected, expectRpcError, RLS_DENIED, RUN_ID } from "./lib/harness.mjs";
 
 const readMatrix = [
   ["tenants", "id", () => ids.tenant("B")],
@@ -40,7 +40,8 @@ test("SEC-02-03 gestorA não insere registros com tenant_id de B (WITH CHECK)", 
   expectError(await ga.from("cursos").insert({ tenant_id: ids.tenant("B"), nome: `STG intrusão ${RUN_ID}` }).select("id"), RLS_DENIED, "curso em B");
   expectError(await ga.from("turmas").insert({ tenant_id: ids.tenant("B"), curso_id: ids.curso("B"), nome: `STG intrusão ${RUN_ID}` }).select("id"), RLS_DENIED, "turma em B");
   expectError(await ga.from("usuarios").insert({ tenant_id: ids.tenant("B"), perfil: "aluno", nome: "STG intruso", email: `intruso-b-${RUN_ID}@kora-staging.invalid` }).select("id"), RLS_DENIED, "usuário em B");
-  expectError(await ga.from("matriculas").insert({ tenant_id: ids.tenant("B"), usuario_id: ids.user("alunoB1"), curso_id: ids.curso("B"), turma_id: ids.turma("B1") }).select("id"), RLS_DENIED, "matrícula em B");
+  // PILOT-READINESS-01: linha coerente com B (inclui unidade_id) para que só a RLS decida.
+  expectError(await ga.from("matriculas").insert({ tenant_id: ids.tenant("B"), usuario_id: ids.user("alunoB1"), curso_id: ids.curso("B"), turma_id: ids.turma("B1"), unidade_id: M.unidades.B.id }).select("id"), RLS_DENIED, "matrícula em B");
 });
 
 test("SEC-02-04 gestorA não altera nem exclui registros de B (0 linhas) e B permanece intacto", async () => {

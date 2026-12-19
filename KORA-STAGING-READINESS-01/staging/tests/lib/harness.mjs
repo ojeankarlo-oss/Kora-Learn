@@ -82,6 +82,13 @@ export function expectRpcError(res, fragment, label) {
   assert.ok(String(res.error.message).includes(fragment), `${label}: mensagem inesperada "${res.error.message}" (esperado "${fragment}")`);
 }
 
+/** Exige erro com SQLSTATE e mensagem EXATOS (o controle específico, não qualquer erro). */
+export function expectDenied(res, code, message, label) {
+  assert.ok(res.error, `${label}: esperado erro, mas a operação foi aceita (data=${JSON.stringify(res.data)?.slice(0, 200)})`);
+  assert.equal(String(res.error.code), code, `${label}: SQLSTATE ${res.error.code} (${res.error.message}); esperado ${code}`);
+  assert.equal(res.error.message, message, `${label}: mensagem inesperada`);
+}
+
 /** Exige sucesso; retorna data. */
 export function ok(res, label) {
   assert.ok(!res.error, `${label}: erro inesperado ${res.error?.code} ${res.error?.message}`);

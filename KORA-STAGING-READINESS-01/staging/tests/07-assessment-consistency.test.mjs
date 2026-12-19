@@ -1,10 +1,26 @@
 // SEC-07 — Consistência de entregas (tentativas) e avaliações (correção) — REAL.
 // Avaliação A1_fluxo: objetiva 2 pts (gabarito "b") + dissertativa 3 pts; nota mínima 60%.
-import { test } from "node:test";
+import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { ids, as, ok, H, expectRows, expectRpcError } from "./lib/harness.mjs";
 
 let tentativa; let respostaDiss; let respostaObj;
+
+// PILOT-READINESS-01 (TEST_FIXTURE_DEFECT): profA1 só tinha o vínculo legado, que desde a
+// SC-004 não concede nada; toda etapa do professor era negada e a suíte falhava em cascata.
+// A gestão cria a atribuição canônica pelo RPC do produto e a revoga ao final (as jornadas
+// SC-004 criam profA1 -> A1 depois; o índice único vale só para atribuições ativas).
+let atribuicao;
+before(async () => {
+  const g = await as("gestorA");
+  atribuicao = ok(await g.rpc("create_teacher_assignment", { p_teacher_user_id: ids.user("profA1"), p_class_id: ids.turma("A1"), p_subject_id: ids.disciplina("A") }), "gestão atribui profA1 -> A1/Mat A");
+  assert.ok(atribuicao, "atribuição canônica criada");
+});
+after(async () => {
+  if (!atribuicao) return;
+  const g = await as("gestorA");
+  assert.equal(ok(await g.rpc("revoke_teacher_assignment", { p_assignment_id: atribuicao }), "revoga atribuição da suíte 07"), true);
+});
 
 test("SEC-07-01 avaliação disponível ao aluno da turma e início com nota máxima correta", async () => {
   const a = await as("alunoA1");

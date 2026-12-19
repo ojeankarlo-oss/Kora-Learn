@@ -5,7 +5,7 @@
 // comportamento seguro: uma falha aqui é um ACHADO, não um teste a ser relaxado.
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { ids, as, ok, H, expectEmpty, expectRows, expectError, expectNoRowsAffected, RLS_DENIED, RUN_ID } from "./lib/harness.mjs";
+import { ids, as, ok, H, expectEmpty, expectRows, expectError, expectDenied, expectNoRowsAffected, RLS_DENIED, RUN_ID } from "./lib/harness.mjs";
 
 let tentativaA2; let respostaDissA2;
 
@@ -32,7 +32,10 @@ test("SEC-03-01 professor vê somente os próprios vínculos de turma", async ()
 test("SEC-03-02 professor não cria registro de aula/presença em turma alheia; cria na própria (controle)", async () => {
   const p = await as("profA1");
   expectError(await p.from("registros_aula").insert({ tenant_id: ids.tenant("A"), turma_id: ids.turma("A2"), disciplina_id: ids.disciplina("A"), professor_id: ids.user("profA1") }).select("id"), RLS_DENIED, "registro em A2");
-  ok(await p.from("registros_aula").insert({ tenant_id: ids.tenant("A"), turma_id: ids.turma("A1"), disciplina_id: ids.disciplina("A"), professor_id: ids.user("profA1"), observacao: `STG ${RUN_ID}` }).select("id"), "controle registro em A1");
+  // PILOT-READINESS-01: profA1 tem só o vínculo legado em A1, que não concede acesso (SC-004).
+  expectError(await p.from("registros_aula").insert({ tenant_id: ids.tenant("A"), turma_id: ids.turma("A1"), disciplina_id: ids.disciplina("A"), professor_id: ids.user("profA1"), observacao: `STG ${RUN_ID}` }).select("id"), RLS_DENIED, "vínculo legado não concede registro em A1");
+  // Controle positivo com atribuição canônica (profA2 -> Turma A2 / Matemática A).
+  ok(await (await as("profA2")).from("registros_aula").insert({ tenant_id: ids.tenant("A"), turma_id: ids.turma("A2"), disciplina_id: ids.disciplina("A"), professor_id: ids.user("profA2"), observacao: `STG ${RUN_ID}` }).select("id"), "controle registro canônico em A2");
   expectError(await p.from("presencas").insert({ tenant_id: ids.tenant("A"), registro_aula_id: ids.registro("A2"), usuario_id: ids.user("alunoA2"), situacao: "ausente" }).select("id"), RLS_DENIED, "presença em A2");
   expectNoRowsAffected(await p.from("presencas").update({ situacao: "ausente" }).eq("id", ids.presenca("alunoA2")).select("id"), "alterar presença de A2");
 });
@@ -79,7 +82,10 @@ test(`SEC-03-08 professor não altera avaliação de turma alheia ${H("H1")}`, a
 test("SEC-03-09 professor do tenant A não alcança turma do tenant B (controle cruzado)", async () => {
   const p = await as("profA1");
   expectEmpty(await p.from("avaliacoes").select("id").eq("id", ids.avaliacao("B1_fluxo")), "profA1 avaliação B1");
-  expectError(await p.from("registros_aula").insert({ tenant_id: ids.tenant("B"), turma_id: ids.turma("B1"), professor_id: ids.user("profA1") }).select("id"), RLS_DENIED, "registro em B1");
+  // PILOT-READINESS-01: o trigger SC-003 (040) roda antes da RLS e nega com a mensagem
+  // exata; o controle é o trigger, então o teste exige esse código e essa mensagem.
+  expectDenied(await p.from("registros_aula").insert({ tenant_id: ids.tenant("B"), turma_id: ids.turma("B1"), professor_id: ids.user("profA1") }).select("id"), "23514", "professor do registro fora do tenant", "registro em B1");
+  expectEmpty(await (await as("gestorB")).from("registros_aula").select("id").eq("professor_id", ids.user("profA1")), "nenhum registro de profA1 em B");
 });
 
 test("SEC-03-10 controle positivo: professor vinculado corrige a própria turma", async () => {

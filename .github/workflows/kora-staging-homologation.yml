@@ -34,7 +34,7 @@ jobs:
       # e provision.sh exporta KORA_STG_WORKDIR via GITHUB_ENV para os passos seguintes.
       KORA_STG_REPORT_DIR: ${{ github.workspace }}/KORA-STAGING-READINESS-01/staging/reports
       # Identidade da execução. STAGING-SC004-01 = migrations canônicas 001..052, sem candidato.
-      KORA_STG_RUN_LABEL: sc004-052
+      KORA_STG_RUN_LABEL: pilot-readiness-01
       KORA_STG_EXPECT_LAST_MIGRATION: '052'
     steps:
       - uses: actions/checkout@v4
@@ -101,7 +101,7 @@ jobs:
           npx playwright install --with-deps chromium
           (cd "$GITHUB_WORKSPACE" && npx vite preview --outDir "$RUNNER_TEMP/kora-stg-dist" --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/preview.log" 2>&1 &)
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:4173/Kora-Learn/ >/dev/null && break; sleep 1; done
-          KORA_STG_E2E_JUNIT="$KORA_STG_REPORT_DIR/junit-e2e.xml" npx playwright test --config playwright.config.mjs school-session.spec.mjs
+          KORA_STG_DIAG_DIR="$RUNNER_TEMP/kora-stg-diag" KORA_STG_E2E_JUNIT="$KORA_STG_REPORT_DIR/junit-e2e.xml" npx playwright test --config playwright.config.mjs school-session.spec.mjs
 
       # STAGING-SC004-01: jornadas SC-004 pela API real (GoTrue + PostgREST) e QA SQL da Issue #13.
       - name: SC-004 journeys via real API + Issue 13 SQL QA
@@ -159,6 +159,20 @@ jobs:
           path: |
             ${{ env.KORA_STG_REPORT_DIR }}/*.xml
             ${{ env.KORA_STG_REPORT_DIR }}/*.txt
+          retention-days: 14
+          if-no-files-found: warn
+
+      # PILOT-READINESS-01: capturas de tela do diagnóstico E2E e error-context do Playwright
+      # (dados sintéticos; sem traces, que podem conter headers de autenticação).
+      - name: Upload E2E diagnostics (screenshots + error context; no traces)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kora-staging-e2e-diag-${{ env.KORA_STG_RUN_LABEL }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/kora-stg-diag/*.png
+            ${{ env.STG }}/e2e/test-results/**/*.png
+            ${{ env.STG }}/e2e/test-results/**/error-context.md
           retention-days: 14
           if-no-files-found: warn
 
