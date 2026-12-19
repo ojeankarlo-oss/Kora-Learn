@@ -153,7 +153,10 @@ test("UI-09 gestor usa a Chamada (limitação: 1ª disciplina do curso)", async 
   await login(page, "gestorA");
   await page.getByRole("button", { name: "Chamada", exact: true }).click();
   const select = selectChamada(page);
-  await expect(select.locator("option", { hasText: M.turmas.B1.nome })).toHaveCount(0, { timeout: 20_000 });
+  // PILOT-READINESS-01 (run 50440884364): esperar as opções carregarem antes de selecionar;
+  // sem isso a negativa de B1 podia passar vazia e a seleção corria contra a carga.
+  await expect(select.locator("option", { hasText: TURMA_A1 }).first()).toBeAttached({ timeout: 20_000 });
+  await expect(select.locator("option", { hasText: M.turmas.B1.nome })).toHaveCount(0);
   await selecionarPorPrefixo(select, TURMA_A1);
   await page.getByRole("button", { name: /Iniciar chamada/ }).click();
   await expect(page.getByText(M.users.alunoA1.nome)).toBeVisible({ timeout: 15_000 });
