@@ -299,7 +299,7 @@ insert into public.avaliacao_tentativas(id, tenant_id, avaliacao_id, matricula_i
  ('5cc00000-0000-0000-0000-000000000001','5c100000-0000-0000-0000-000000000001','5cb00000-0000-0000-0000-000000000001',:M1,'5c400000-0000-0000-0000-000000000005',1,'corrigida',17,20,85.00,true),
  ('5cc00000-0000-0000-0000-000000000002','5c100000-0000-0000-0000-000000000001','5cb00000-0000-0000-0000-000000000001',:M2,'5c400000-0000-0000-0000-000000000006',1,'enviada',3,10,null,null);
 select pg_temp.assert_state('C10-NADA-IMPORTADO-AUTOMATICAMENTE','10',
-  not exists (select 1 from public.notas where avaliacao_tentativa_id is not null), 'no grade appears without the explicit import');
+  not exists (select 1 from public.notas where avaliacao_tentativa_id is not null and tenant_id = '5c100000-0000-0000-0000-000000000001'), 'no grade appears without the explicit import');
 select set_config('sc012.n_online', pg_temp.check('C10-PA-IMPORTA-TENTATIVA-CORRIGIDA','10','prof A',:PA,
   format('select public.importar_nota_avaliacao(%L::uuid, %L::uuid, %L)::text','5cc00000-0000-0000-0000-000000000001',:P2,'Prova online'),'OK'), true) is not null as n_online;
 select pg_temp.assert_state('C10-IMPORTACAO-RASTREAVEL','10',
@@ -425,7 +425,7 @@ select pg_temp.check('C9-TRILHA-NAO-GRAVAVEL-DIRETAMENTE','9','gestor A',:GA,
     '5c100000-0000-0000-0000-000000000001', current_setting('sc012.n_trab'), 'Tentativa de forjar a trilha', '5c400000-0000-0000-0000-000000000001'),
   'DENY:42501',null,'permission denied for table notas_correcoes');
 select pg_temp.assert_state('C9-SEM-ALTERACAO-RETROATIVA-INDEVIDA','9',
-  (select count(*) = 1 from public.notas_correcoes) and
+  (select count(*) = 1 from public.notas_correcoes where tenant_id = '5c100000-0000-0000-0000-000000000001') and
   (select string_agg(nota::text, ',' order by instrumento) from public.notas
     where matricula_id = '5ca00000-0000-0000-0000-000000000001' and periodo_letivo_id = '5c800000-0000-0000-0000-000000000001'
       and disciplina_id = '5c600000-0000-0000-0000-000000000001') = '7.00,9.00',

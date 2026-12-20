@@ -296,7 +296,9 @@ export function GestaoNotasBoletins({ T, toast }) {
       .then(([r, t, m]) => {
         if (!vivo) return;
         setRegras(r); setTurmas(t); setMatriculas(m);
-        setTurmaId(t[0]?.id ?? ""); setMatriculaId("");
+        // Recarga (versao) preserva a seleção que ainda existe no ano.
+        setTurmaId((atual) => (t.some((x) => x.id === atual) ? atual : t[0]?.id ?? ""));
+        setMatriculaId((atual) => (m.some((x) => x.id === atual) ? atual : ""));
         if (r) setForm({ notaMinima: String(r.nota_minima_aprovacao), frequenciaMinima: String(r.frequencia_minima), exigeFrequencia: r.exige_frequencia });
       }).catch((e) => toast?.(mensagemErroNotas(e)));
     return () => { vivo = false; };
