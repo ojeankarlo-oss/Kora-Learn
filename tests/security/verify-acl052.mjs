@@ -9,10 +9,12 @@ const sql = read(`supabase/migrations/${name}`);
 const code = sql.replace(/--[^\n]*/g, '');
 
 const inventory = read('tests/school/sc004-r58-migrations.txt').trim().split('\n');
-// 053 (SC-005, PR-PILOT-01) is the only migration appended after 052.
-assert.equal(inventory.at(-2), name);
-assert.equal(inventory.at(-1), '053_kora_school_sc005_academic_year_classes.sql');
-assert.equal(inventory.length, 52);
+// 052 keeps its position; 053 (SC-005, PR-PILOT-01) and 054 (SC-008, PKG-1) are
+// the reviewed migrations appended after it.
+assert.equal(inventory.at(-3), name);
+assert.equal(inventory.at(-2), '053_kora_school_sc005_academic_year_classes.sql');
+assert.equal(inventory.at(-1), '054_kora_school_sc008_guardians.sql');
+assert.equal(inventory.length, 53);
 
 // Scope: revoke only TRUNCATE/TRIGGER/REFERENCES from PUBLIC/anon/authenticated.
 assert(code.includes("'REVOKE TRUNCATE, TRIGGER, REFERENCES ON TABLE %s FROM PUBLIC, anon, authenticated'"));

@@ -367,6 +367,12 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc005_pr_pilot_01_qa.sql
           node --test tests/school/sc005-ano-letivo.test.mjs
 
+      - name: Run SC-008 responsáveis and guardian link tests (PKG-1)
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc008_responsaveis_qa.sql
+          node --test tests/school/sc008-responsaveis.test.mjs
+
       - name: Check PostgREST embeds against the migrated FK catalog (Issue 15)
         run: |
           set -euo pipefail
