@@ -43,7 +43,7 @@ async function prepararAno(g, nome, inicio, fim, p1, p2, turmaNome, nEst, prof) 
     const matricula = okData(await g.rpc("matricular_estudante", { p_aluno_id: r.aluno_id, p_turma_id: turma }), "matrícula");
     est.push({ ...r, email, matricula, nome: `${turmaNome} Estudante ${n}` });
   }
-  const atribuicao = okData(await g.rpc("create_teacher_assignment", { p_professor_id: ids.user(prof), p_turma_id: turma, p_disciplina_id: A.mat }), "atribuição");
+  const atribuicao = okData(await g.rpc("create_teacher_assignment", { p_teacher_user_id: ids.user(prof), p_class_id: turma, p_subject_id: A.mat }), "atribuição");
   return { ano, per1, per2, turma, est, atribuicao };
 }
 
