@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import { primeiroAcesso } from "./lib/api";
+import { convitePendente, limparConvitePendente, mensagemPrimeiroAcesso } from "./lib/vinculos";
 import ControleAcessibilidade from "./AcessibilidadeControle";
 import { aplicarAcessibilidade } from "./theme";
 
@@ -92,8 +93,11 @@ export default function PrimeiroAcesso({ onLogged }) {
 
     setLoading(true);
     try {
-      const convite = new URLSearchParams(window.location.search).get("convite");
+      // Convite capturado do fragmento por main.jsx (sessionStorage). O ?convite= na
+      // query continua aceito só por compatibilidade com links antigos do fluxo 039.
+      const convite = convitePendente() ?? new URLSearchParams(window.location.search).get("convite");
       const { vinculado, needsConfirmation } = await primeiroAcesso(email.trim(), senha, convite);
+      limparConvitePendente();
       if (vinculado === true) {
         setInfo("Conta criada! Entrando...");
         if (onLogged) onLogged();
@@ -109,6 +113,10 @@ export default function PrimeiroAcesso({ onLogged }) {
         setErro("Este e-mail já está cadastrado. Use o botão de entrar ou recupere sua senha.");
       } else if (msg.includes("password") && msg.includes("least")) {
         setErro("A senha deve ter pelo menos 8 caracteres.");
+      } else if (convitePendente() || new URLSearchParams(window.location.search).get("convite")) {
+        // Erro do convite: só texto da lista fechada; nunca ecoa URL, token ou detalhe.
+        limparConvitePendente();
+        setErro(mensagemPrimeiroAcesso(msg));
       } else {
         setErro("Não foi possível criar sua conta. Tente novamente.");
       }

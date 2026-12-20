@@ -69,10 +69,85 @@ export function validarRevogacao(motivo) {
   return null;
 }
 
-// Link do primeiro acesso com o convite (mesma tela de aluno/professor).
+// ---------------------------------------------------------------------------
+// Entrega do convite (SC-008, reaudit P2): o token vai no FRAGMENTO da URL
+// (#/primeiro-acesso?convite=...). O fragmento nunca é enviado ao servidor, não
+// entra no histórico de navegação após a limpeza, não aparece em logs HTTP nem
+// em cabeçalho Referer (e index.html ainda define referrer no-referrer). Na
+// abertura, main.jsx captura o token, limpa a barra de endereço na hora e guarda
+// o valor só em sessionStorage (por aba, some ao fechar); PrimeiroAcesso usa e
+// descarta. A proteção do fragmento é de transporte: expiração (24 h), uso único
+// e vínculo de identidade continuam decididos no banco (migration 039).
+// ---------------------------------------------------------------------------
+export const CHAVE_CONVITE_PENDENTE = "kora.convite.pendente";
+export const CONVITE_VALIDO = /^[0-9a-f]{64}$/i;
+
 export function linkConvite(convite) {
   if (typeof window === "undefined" || !convite) return "";
-  return `${window.location.origin}${window.location.pathname}?convite=${encodeURIComponent(convite)}`;
+  return `${window.location.origin}${window.location.pathname}#/primeiro-acesso?convite=${encodeURIComponent(convite)}`;
+}
+
+// Separa rota e convite de um hash ("#/primeiro-acesso?convite=...").
+export function rotaDoHash(hash) {
+  const h = String(hash ?? "");
+  const i = h.indexOf("?");
+  return i < 0 ? h : h.slice(0, i);
+}
+
+// Captura o convite do fragmento, apaga o segredo da barra de endereço e guarda o
+// token (só se tiver o formato esperado) em sessionStorage. Retorna true quando
+// havia convite no fragmento.
+export function capturarConviteDaUrl(loc = window.location, hist = window.history, storage = window.sessionStorage) {
+  const h = String(loc.hash ?? "");
+  const i = h.indexOf("?");
+  if (i < 0) return false;
+  const params = new URLSearchParams(h.slice(i + 1));
+  const token = params.get("convite");
+  if (!token) return false;
+  const limpa = `${loc.pathname}${loc.search}${h.slice(0, i)}`;
+  hist.replaceState(hist.state ?? null, "", limpa);
+  if (CONVITE_VALIDO.test(token)) storage.setItem(CHAVE_CONVITE_PENDENTE, token.toLowerCase());
+  return true;
+}
+
+export function convitePendente(storage = window.sessionStorage) {
+  const t = storage.getItem(CHAVE_CONVITE_PENDENTE);
+  return t && CONVITE_VALIDO.test(t) ? t : null;
+}
+
+export function limparConvitePendente(storage = window.sessionStorage) {
+  storage.removeItem(CHAVE_CONVITE_PENDENTE);
+}
+
+// Mensagens de banco que podem ser registradas/mostradas como estão (lista fechada).
+const MENSAGENS_SEGURAS = new Set([
+  "identidade ou convite invalido", "identidade nao elegivel", "cadastro ausente ou ambiguo",
+  "convite invalido", "convite institucional requerido", "vinculo indisponivel",
+  "staff ativo requerido", "cadastro nao elegivel", "unidade fora do tenant",
+]);
+
+// Nunca registra em console/telemetria objetos crus do Supabase (podem carregar
+// detalhes, hints, URLs ou o convite): devolve só { code, message } sanitizados.
+export function erroSeguro(erro) {
+  const code = typeof erro?.code === "string" && /^[0-9A-Z]{5}$/.test(erro.code) ? erro.code : null;
+  const msg = typeof erro?.message === "string" ? erro.message : "";
+  let message = "erro desconhecido";
+  if (Object.prototype.hasOwnProperty.call(MENSAGENS, msg) || MENSAGENS_SEGURAS.has(msg)) message = msg;
+  else if (msg.startsWith("permission denied for function ")) message = "permission denied for function";
+  else if (msg.startsWith("permission denied for table ")) message = "permission denied for table";
+  else if (msg.startsWith("new row violates row-level security policy")) message = "row-level security";
+  else if (erro?.name === "TypeError" || code === null && !erro?.code) message = "falha de conexao";
+  return { code, message };
+}
+
+// Texto exibido na interface para erros do primeiro acesso: só a lista fechada;
+// qualquer outra mensagem vira um texto genérico (nunca ecoa a URL ou o token).
+export function mensagemPrimeiroAcesso(msg) {
+  if (msg === "identidade ou convite invalido" || msg === "convite invalido") return "O link do convite é inválido ou expirou. Peça um novo à escola.";
+  if (msg === "cadastro ausente ou ambiguo") return "Este link não corresponde ao e-mail informado. Use o e-mail do cadastro.";
+  if (msg === "identidade nao elegivel") return "Esta conta já ativou o acesso. Entre com seu login.";
+  if (msg === "convite institucional requerido") return "Abra o link enviado pela escola para ativar o acesso.";
+  return "Não foi possível ativar o acesso. Confira os dados ou peça um novo convite à escola.";
 }
 
 export function mascararConvite(convite) {

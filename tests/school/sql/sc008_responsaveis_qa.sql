@@ -14,6 +14,10 @@
 --   7 revogação pela gestão: histórico preservado, imutável, acesso cai na hora
 --   8 dados legados intactos
 --   H convite de ativação: hash, expiração, uso único, e-mail do cadastro, login individual
+--   9 (reaudit P1) autorização contínua com os MESMOS IDs: responsável→professor,
+--     aluno ativo→inativo, responsável inativo, aluno inativo e revogação; consultas diretas
+--  10 (reaudit P2) ordem das verificações: ator não autorizado recebe recusa uniforme
+--     ANTES de qualquer lookup (ids inexistentes, de outro perfil, inativos ou de outra escola)
 \set ON_ERROR_STOP on
 begin;
 
@@ -130,14 +134,17 @@ insert into public.avaliacoes(id, tenant_id, curso_id, disciplina_id, turma_id, 
 \set MAR '''e3000000-0000-0000-0000-00000000000a'''
 \set OUT '''e3000000-0000-0000-0000-00000000000b'''
 \set PEN '''e3000000-0000-0000-0000-00000000000c'''
+\set CON '''e3000000-0000-0000-0000-00000000000d'''
 
 -- Criterion 8 snapshot (enrollments, attendance, users) before any SC-008 use.
+\o /dev/null
 select set_config('sc008.legacy_before',
   (select md5(string_agg(to_jsonb(m)::text, '|' order by m.id)) from public.matriculas m
     where m.tenant_id in ('e1000000-0000-0000-0000-000000000001','f1000000-0000-0000-0000-000000000001'))
   || ':' ||
   (select md5(string_agg(to_jsonb(u)::text, '|' order by u.id)) from public.usuarios u
     where u.tenant_id in ('e1000000-0000-0000-0000-000000000001','f1000000-0000-0000-0000-000000000001')), true) is not null as legacy_snapshot;
+\o
 
 -- Exact UI calls (src/lib/apiResponsaveis.js) as SQL text.
 create function pg_temp.sql_criar_responsavel(p_nome text, p_email text, p_cpf text default null,
@@ -187,9 +194,11 @@ insert into public.avaliacao_tentativas(id, tenant_id, avaliacao_id, matricula_i
 select pg_temp.check('C1-SETUP-SC004-ATRIBUI-PROF-A-7A','1','gestor A',:GA,
   format('select public.create_teacher_assignment(%L::uuid, %L::uuid, %L::uuid)::text',
     'e4000000-0000-0000-0000-000000000002','e7000000-0000-0000-0000-00000000000a','e6000000-0000-0000-0000-000000000001'),'OK');
+\o /dev/null
 select set_config('sc008.novo', pg_temp.check('C1-GESTOR-A-CRIA-RESPONSAVEL-NOVO','1','gestor A',:GA,
   pg_temp.sql_criar_responsavel('  Maria   da Silva ','Maria.Silva@SC008QA.invalid','123.456.789-01','(11) 99999-0000',
     'e2000000-0000-0000-0000-000000000001'),'OK'), true) is not null as novo;
+\o
 select pg_temp.assert_state('C1-RESPONSAVEL-PERFIL-TENANT-E-SEM-LOGIN','1',
   (select u.perfil = 'responsavel' and u.ativo and u.auth_user_id is null
       and u.tenant_id = 'e1000000-0000-0000-0000-000000000001'
@@ -228,8 +237,10 @@ select pg_temp.assert_state('C1-NENHUM-CADASTRO-INVALIDO-PERSISTIU','1',
 -- ---------------------------------------------------------------------------
 -- Criterion 2: explicit links responsável ↔ aluno ↔ escola; closed parentesco list.
 -- ---------------------------------------------------------------------------
+\o /dev/null
 select set_config('sc008.v1', pg_temp.check('C2-GESTOR-A-VINCULA-RP1-A1','2','gestor A',:GA,
   pg_temp.sql_vinculo('e4000000-0000-0000-0000-000000000007','e4000000-0000-0000-0000-000000000003','  Mae ', true, true),'OK'), true) is not null as v1;
+\o
 select pg_temp.assert_state('C2-VINCULO-EXPLICITO-ESCOLA-AUTORIA','2',
   (select v.tenant_id = 'e1000000-0000-0000-0000-000000000001' and v.parentesco = 'mae' and v.principal
       and v.autorizado_retirar and v.ativo and v.criado_por = 'e4000000-0000-0000-0000-000000000001'
@@ -269,16 +280,20 @@ select pg_temp.assert_state('C2-SO-UM-VINCULO-ATIVO-RP1-A1','2',
   (select count(*) from public.vinculos_responsavel_aluno where responsavel_id = 'e4000000-0000-0000-0000-000000000007') = 1,
   'negatives created nothing');
 -- One responsável, several students (RP1: A1 + A2).
+\o /dev/null
 select set_config('sc008.v2', pg_temp.check('C2-RP1-VINCULADO-A-SEGUNDO-ALUNO','2','gestor A',:GA,
   pg_temp.sql_vinculo('e4000000-0000-0000-0000-000000000007','e4000000-0000-0000-0000-000000000005','mae'),'OK'), true) is not null as v2;
+\o
 select pg_temp.check('C2-GESTOR-A-LISTA-VINCULOS','2','gestor A',:GA,pg_temp.sql_list_vinculos(),'OK',
   'SC008 Aluno A1|mae|true|true|true,SC008 Aluno A2|mae|false|false|true');
 
 -- ---------------------------------------------------------------------------
 -- Criterion 3: another school cannot read, link, revoke or mass-update.
 -- ---------------------------------------------------------------------------
+\o /dev/null
 select pg_temp.check('C3-GESTOR-B-CRIA-O-PROPRIO-RESPONSAVEL','3','gestor B',:GB,
   pg_temp.sql_criar_responsavel('Resp B 2','resp-b2@sc008qa.invalid'),'OK');
+\o
 select pg_temp.check('C3-GESTOR-B-VE-SO-SEU-RESPONSAVEL','3','gestor B',:GB,
   $q$select coalesce(string_agg(email, ',' order by email), '') from public.usuarios where perfil = 'responsavel'$q$,
   'OK','resp-b2@sc008qa.invalid,sc008-rpb@sc008qa.invalid');
@@ -373,11 +388,11 @@ select pg_temp.check('C4-AL1-VE-SO-O-PROPRIO-VINCULO','4','aluno A1',:AL1,
 select pg_temp.check('C5-AL1-INSERT-DIRETO-VINCULO','5','aluno A1',:AL1,
   format('insert into public.vinculos_responsavel_aluno(tenant_id, responsavel_id, aluno_id, parentesco) values (%L, %L, %L, %L) returning id::text',
     'e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000008','e4000000-0000-0000-0000-000000000003','tio'),
-  'DENY:42501',null,'new row violates row-level security policy for table "vinculos_responsavel_aluno"');
+  'DENY:42501',null,'gestao ativa da escola requerida');
 select pg_temp.check('C5-RP1-INSERT-DIRETO-VINCULO','5','resp RP1',:RP1,
   format('insert into public.vinculos_responsavel_aluno(tenant_id, responsavel_id, aluno_id, parentesco) values (%L, %L, %L, %L) returning id::text',
     'e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000008','e4000000-0000-0000-0000-000000000003','tio'),
-  'DENY:42501',null,'new row violates row-level security policy for table "vinculos_responsavel_aluno"');
+  'DENY:42501',null,'gestao ativa da escola requerida');
 select pg_temp.check('C5-RP1-UPDATE-DIRETO-SEM-EFEITO','5','resp RP1',:RP1,
   format('with x as (update public.vinculos_responsavel_aluno set parentesco = %L where id = %L returning 1) select count(*)::text from x',
     'tia', current_setting('sc008.v1')),'OK','0');
@@ -494,8 +509,10 @@ select pg_temp.assert_state('C7-HISTORICO-INTACTO-APOS-NEGATIVAS','7',
      from public.vinculos_responsavel_aluno v where v.id = current_setting('sc008.v2')::uuid),
   'revoked row unchanged by negatives');
 -- Re-linking creates a NEW row; the revoked one stays as history.
+\o /dev/null
 select set_config('sc008.v3', pg_temp.check('C7-REVINCULO-CRIA-NOVA-LINHA','7','gestor A',:GA,
   pg_temp.sql_vinculo('e4000000-0000-0000-0000-000000000007','e4000000-0000-0000-0000-000000000005','mae'),'OK'), true) is not null as v3;
+\o
 select pg_temp.assert_state('C7-REVINCULO-E-HISTORICO-CONVIVEM','7',
   current_setting('sc008.v3') <> current_setting('sc008.v2')
   and (select count(*) from public.vinculos_responsavel_aluno where aluno_id = 'e4000000-0000-0000-0000-000000000005') = 2
@@ -520,13 +537,141 @@ select pg_temp.assert_state('C8-DADOS-LEGADOS-INALTERADOS','8',
                        union select id from public.usuarios where email = 'resp-b2@sc008qa.invalid')),
   'matriculas byte-identical; usuarios unchanged except the two responsáveis created by the RPCs');
 
+
+-- ---------------------------------------------------------------------------
+-- Criterion 9 (reaudit P1): continuous authorization. The SAME ids change profile or
+-- status after the link was created; reads must follow the CURRENT state, through the
+-- direct table queries the portal makes (not only the screens).
+-- ---------------------------------------------------------------------------
+select pg_temp.check('C9-P1-RP1-VE-A1-E-A2-ANTES','9','resp RP1',:RP1,pg_temp.sql_meus_alunos(),'OK','SC008 Aluno A1,SC008 Aluno A2');
+update public.usuarios set perfil = 'professor' where id = 'e4000000-0000-0000-0000-000000000007';
+select pg_temp.check('C9-P1-RESPONSAVEL-CONVERTIDO-PROFESSOR-NAO-VE-ALUNOS','9','RP1 agora professor',:RP1,pg_temp.sql_meus_alunos(),'OK','');
+select pg_temp.check('C9-P1-CONVERTIDO-NAO-VE-MATRICULAS','9','RP1 agora professor',:RP1,pg_temp.sql_matriculas(),'OK','');
+select pg_temp.check('C9-P1-CONVERTIDO-NAO-VE-PRESENCAS','9','RP1 agora professor',:RP1,pg_temp.sql_presencas(),'OK','');
+select pg_temp.check('C9-P1-CONVERTIDO-NAO-VE-FREQUENCIA','9','RP1 agora professor',:RP1,pg_temp.sql_frequencia(),'OK','');
+select pg_temp.check('C9-P1-CONVERTIDO-NAO-VE-TENTATIVAS','9','RP1 agora professor',:RP1,pg_temp.sql_tentativas(),'OK','');
+select pg_temp.check('C9-P1-CONVERTIDO-NAO-VE-REGISTROS','9','RP1 agora professor',:RP1,pg_temp.sql_registros(),'OK','');
+select pg_temp.check('C9-P1-CONVERTIDO-NAO-VE-DADOS-DO-ALUNO','9','RP1 agora professor',:RP1,
+  format('select count(*)::text from public.usuarios where id = %L','e4000000-0000-0000-0000-000000000003'),'OK','0');
+select pg_temp.check('C9-P1-CONVERTIDO-NAO-VE-VINCULOS-ATIVOS','9','RP1 agora professor',:RP1,
+  'select count(*)::text from public.vinculos_responsavel_aluno','OK','0');
+select pg_temp.check('C9-P1-HELPER-VINCULADO-FALSE-PARA-CONVERTIDO','9','RP1 agora professor',:RP1,
+  format('select public.responsavel_vinculado(%L::uuid)::text','e4000000-0000-0000-0000-000000000003'),'OK','false');
+select pg_temp.check('C9-P1-HELPER-NA-TURMA-FALSE-PARA-CONVERTIDO','9','RP1 agora professor',:RP1,
+  format('select public.responsavel_na_turma(%L::uuid)::text','e7000000-0000-0000-0000-00000000000a'),'OK','false');
+select pg_temp.assert_state('C9-P1-VINCULO-NAO-FOI-TOCADO-PELA-TRANSICAO','9',
+  (select count(*) from public.vinculos_responsavel_aluno where responsavel_id = 'e4000000-0000-0000-0000-000000000007' and ativo) = 2,
+  'links stay active: access is revoked by the current profile, not by rewriting history');
+update public.usuarios set perfil = 'responsavel' where id = 'e4000000-0000-0000-0000-000000000007';
+select pg_temp.check('C9-P1-DE-VOLTA-A-RESPONSAVEL-RECUPERA-ACESSO','9','resp RP1',:RP1,pg_temp.sql_meus_alunos(),'OK','SC008 Aluno A1,SC008 Aluno A2');
+-- Student deactivated: the portal no longer reaches that student, the other one stays.
+update public.usuarios set ativo = false where id = 'e4000000-0000-0000-0000-000000000005';
+select pg_temp.check('C9-P1-ALUNO-INATIVO-SAI-DO-PORTAL','9','resp RP1',:RP1,pg_temp.sql_meus_alunos(),'OK','SC008 Aluno A1');
+select pg_temp.check('C9-P1-ALUNO-INATIVO-SEM-MATRICULA-VISIVEL','9','resp RP1',:RP1,pg_temp.sql_matriculas(),'OK','SC008 Aluno A1|SC008 7A|ativa');
+select pg_temp.check('C9-P1-ALUNO-INATIVO-SEM-PRESENCA-VISIVEL','9','resp RP1',:RP1,pg_temp.sql_presencas(),'OK','SC008 Aluno A1|presente|2027-03-01,SC008 Aluno A1|ausente|2027-03-02');
+select pg_temp.check('C9-P1-ALUNO-INATIVO-SEM-FREQUENCIA-VISIVEL','9','resp RP1',:RP1,pg_temp.sql_frequencia(),'OK','SC008 Aluno A1|SC008 7A|1/2|50.0');
+select pg_temp.check('C9-P1-ALUNO-INATIVO-SEM-DADOS-DO-CADASTRO','9','resp RP1',:RP1,
+  format('select count(*)::text from public.usuarios where id = %L','e4000000-0000-0000-0000-000000000005'),'OK','0');
+select pg_temp.check('C9-P1-HELPER-FALSE-PARA-ALUNO-INATIVO','9','resp RP1',:RP1,
+  format('select public.responsavel_vinculado(%L::uuid)::text','e4000000-0000-0000-0000-000000000005'),'OK','false');
+select pg_temp.check('C9-P1-HELPER-TRUE-PARA-ALUNO-ATIVO','9','resp RP1',:RP1,
+  format('select public.responsavel_vinculado(%L::uuid)::text','e4000000-0000-0000-0000-000000000003'),'OK','true');
+select pg_temp.check('C9-P1-REGISTROS-COM-UM-VINCULADO-ATIVO','9','resp RP1',:RP1,pg_temp.sql_registros(),'OK','SC008 7A');
+update public.usuarios set ativo = false where id = 'e4000000-0000-0000-0000-000000000003';
+select pg_temp.check('C9-P1-SEM-VINCULADO-ATIVO-NAO-VE-REGISTROS-DA-TURMA','9','resp RP1',:RP1,pg_temp.sql_registros(),'OK','');
+select pg_temp.check('C9-P1-SEM-VINCULADO-ATIVO-NA-TURMA-FALSE','9','resp RP1',:RP1,
+  format('select public.responsavel_na_turma(%L::uuid)::text','e7000000-0000-0000-0000-00000000000a'),'OK','false');
+update public.usuarios set ativo = true where id in ('e4000000-0000-0000-0000-000000000003','e4000000-0000-0000-0000-000000000005');
+select pg_temp.check('C9-P1-ALUNO-REATIVADO-VOLTA-AO-PORTAL','9','resp RP1',:RP1,pg_temp.sql_meus_alunos(),'OK','SC008 Aluno A1,SC008 Aluno A2');
+select pg_temp.check('C9-P1-REGISTROS-VOLTAM-COM-ALUNOS-ATIVOS','9','resp RP1',:RP1,pg_temp.sql_registros(),'OK','SC008 7A');
+-- Responsável deactivated: nothing at all.
+update public.usuarios set ativo = false where id = 'e4000000-0000-0000-0000-000000000007';
+select pg_temp.check('C9-P1-RESPONSAVEL-INATIVO-NAO-VE-ALUNOS','9','RP1 inativo',:RP1,pg_temp.sql_meus_alunos(),'OK','');
+select pg_temp.check('C9-P1-RESPONSAVEL-INATIVO-NAO-VE-VINCULOS','9','RP1 inativo',:RP1,
+  'select count(*)::text from public.vinculos_responsavel_aluno','OK','0');
+update public.usuarios set ativo = true where id = 'e4000000-0000-0000-0000-000000000007';
+select pg_temp.check('C9-P1-RESPONSAVEL-REATIVADO-VOLTA-AO-PORTAL','9','resp RP1',:RP1,pg_temp.sql_meus_alunos(),'OK','SC008 Aluno A1,SC008 Aluno A2');
+-- Student deactivated: the student's own view of who follows them also closes.
+update public.usuarios set ativo = false where id = 'e4000000-0000-0000-0000-000000000003';
+select pg_temp.check('C9-P1-ALUNO-INATIVO-NAO-VE-O-PROPRIO-VINCULO','9','aluno A1 inativo',:AL1,
+  'select count(*)::text from public.vinculos_responsavel_aluno','OK','0');
+update public.usuarios set ativo = true where id = 'e4000000-0000-0000-0000-000000000003';
+select pg_temp.check('C9-P1-ALUNO-REATIVADO-VE-O-PROPRIO-VINCULO','9','aluno A1',:AL1,
+  'select count(*)::text from public.vinculos_responsavel_aluno','OK','1');
+select pg_temp.assert_state('C9-P1-TRANSICOES-RESTAURADAS','9',
+  (select perfil = 'responsavel' and ativo from public.usuarios where id = 'e4000000-0000-0000-0000-000000000007')
+  and (select bool_and(ativo) from public.usuarios where id in ('e4000000-0000-0000-0000-000000000003','e4000000-0000-0000-0000-000000000005')),
+  'fixtures restored after the transitions');
+
+-- ---------------------------------------------------------------------------
+-- Criterion 10 (reaudit P2): order of checks in the privileged trigger. Temporary
+-- permissive policies let non-staff sessions reach the trigger (RLS would normally stop
+-- them earlier); the refusal must be UNIFORM and come BEFORE any lookup, so ids that
+-- do not exist, belong to another profile, are inactive or belong to another school
+-- produce the same message.
+-- ---------------------------------------------------------------------------
+create policy sc008_qa_tmp_insert on public.vinculos_responsavel_aluno
+  for insert to authenticated with check (true);
+create policy sc008_qa_tmp_update on public.vinculos_responsavel_aluno
+  for update to authenticated using (true) with check (true);
+create function pg_temp.sql_insert_raw(p_tenant text, p_resp text, p_aluno text) returns text language sql as $$
+  select format('insert into public.vinculos_responsavel_aluno(tenant_id, responsavel_id, aluno_id, parentesco) values (%L, %L, %L, %L) returning id::text',
+    p_tenant, p_resp, p_aluno, 'mae') $$;
+select pg_temp.check('C10-PA-A-RESPONSAVEL-INEXISTENTE','10','prof A',:PA,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-0000000000ff','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-PA-B-RESPONSAVEL-PROFESSOR','10','prof A',:PA,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000002','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-PA-C-RESPONSAVEL-INATIVO','10','prof A',:PA,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000009','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-PA-D-RESPONSAVEL-DA-ESCOLA-B','10','prof A',:PA,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','f4000000-0000-0000-0000-000000000002','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-PA-E-TENANT-DA-ESCOLA-B','10','prof A',:PA,pg_temp.sql_insert_raw('f1000000-0000-0000-0000-000000000001','f4000000-0000-0000-0000-000000000002','f4000000-0000-0000-0000-000000000003'),'DENY:42501',null,'escrita fora da escola da sessao');
+select pg_temp.check('C10-AL1-A-RESPONSAVEL-INEXISTENTE','10','aluno A1',:AL1,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-0000000000ff','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-AL1-B-RESPONSAVEL-PROFESSOR','10','aluno A1',:AL1,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000002','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-AL1-C-RESPONSAVEL-INATIVO','10','aluno A1',:AL1,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000009','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-AL1-D-RESPONSAVEL-DA-ESCOLA-B','10','aluno A1',:AL1,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','f4000000-0000-0000-0000-000000000002','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-AL1-E-TENANT-DA-ESCOLA-B','10','aluno A1',:AL1,pg_temp.sql_insert_raw('f1000000-0000-0000-0000-000000000001','f4000000-0000-0000-0000-000000000002','f4000000-0000-0000-0000-000000000003'),'DENY:42501',null,'escrita fora da escola da sessao');
+select pg_temp.check('C10-RP1-A-RESPONSAVEL-INEXISTENTE','10','resp RP1',:RP1,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-0000000000ff','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-RP1-B-RESPONSAVEL-PROFESSOR','10','resp RP1',:RP1,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000002','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-RP1-C-RESPONSAVEL-INATIVO','10','resp RP1',:RP1,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000009','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-RP1-D-RESPONSAVEL-DA-ESCOLA-B','10','resp RP1',:RP1,pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','f4000000-0000-0000-0000-000000000002','e4000000-0000-0000-0000-000000000006'),'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.check('C10-RP1-E-TENANT-DA-ESCOLA-B','10','resp RP1',:RP1,pg_temp.sql_insert_raw('f1000000-0000-0000-0000-000000000001','f4000000-0000-0000-0000-000000000002','f4000000-0000-0000-0000-000000000003'),'DENY:42501',null,'escrita fora da escola da sessao');
+-- UPDATE of an existing link by a non-staff session (temporary permissive UPDATE policy):
+-- either the row is invisible (zero rows) or the trigger refuses it uniformly. In both
+-- cases nothing changes.
+do $upd$
+declare a record; r record; ok_total boolean := true;
+begin
+  for a in select * from (values ('e3000000-0000-0000-0000-000000000002'::uuid, 'prof A'), ('e3000000-0000-0000-0000-000000000003'::uuid, 'aluno A1'), ('e3000000-0000-0000-0000-000000000007'::uuid, 'resp RP1')) v(sub, rot) loop
+    select * into r from pg_temp.act(a.sub, format('update public.vinculos_responsavel_aluno set parentesco = %L where id = %L returning id::text', 'tia', current_setting('sc008.v1')));
+    perform pg_temp.assert_state('C10-' || replace(a.rot, ' ', '-') || '-UPDATE-DIRETO-SEM-EFEITO', '10',
+      (not r.ok and r.msg = 'gestao ativa da escola requerida') or (r.ok and r.val is null),
+      format('update by %s: ok=%s sqlstate=%s msg=%s', a.rot, r.ok, r.state, r.msg));
+    ok_total := ok_total and ((not r.ok and r.msg = 'gestao ativa da escola requerida') or (r.ok and r.val is null));
+  end loop;
+  perform pg_temp.assert_state('C10-VINCULO-V1-INTACTO-APOS-UPDATES-NEGADOS', '10',
+    (select parentesco = 'mae' and ativo from public.vinculos_responsavel_aluno where id = current_setting('sc008.v1')::uuid) and ok_total,
+    'v1 unchanged');
+end $upd$;
+select pg_temp.check('C10-GESTOR-A-CONTRA-PROVA-INSERT-PERMITIDO','10','gestor A',:GA,
+  pg_temp.sql_insert_raw('e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000008','e4000000-0000-0000-0000-000000000006'),'OK');
+select pg_temp.check('C10-GESTOR-A-CONTRA-PROVA-UPDATE-PERMITIDO','10','gestor A',:GA,
+  format('update public.vinculos_responsavel_aluno set parentesco = %L where id = %L returning id::text','mae', current_setting('sc008.v1')),'OK');
+drop policy sc008_qa_tmp_insert on public.vinculos_responsavel_aluno;
+drop policy sc008_qa_tmp_update on public.vinculos_responsavel_aluno;
+select pg_temp.check('C10-SEM-POLITICA-TEMPORARIA-NO-FIM','10','aluno A1',:AL1,
+  format('insert into public.vinculos_responsavel_aluno(tenant_id, responsavel_id, aluno_id, parentesco) values (%L, %L, %L, %L) returning id::text',
+    'e1000000-0000-0000-0000-000000000001','e4000000-0000-0000-0000-000000000008','e4000000-0000-0000-0000-000000000003','tio'),
+  'DENY:42501',null,'gestao ativa da escola requerida');
+select pg_temp.assert_state('C10-NENHUMA-TENTATIVA-PROFESSOR-CRIOU-VINCULO','10',
+  not exists (select 1 from public.vinculos_responsavel_aluno where aluno_id = 'e4000000-0000-0000-0000-000000000006' and responsavel_id <> 'e4000000-0000-0000-0000-000000000008'),
+  'only the gestor counter-proof row exists for A3');
+
 -- ---------------------------------------------------------------------------
 -- Criterion H: invite activation — hash, expiry, single use, signup e-mail, login.
 -- ---------------------------------------------------------------------------
 insert into auth.users(id, email, email_confirmed_at) values
  ('e3000000-0000-0000-0000-00000000000a','maria.silva@sc008qa.invalid',now()),
  ('e3000000-0000-0000-0000-00000000000b','outra.pessoa@sc008qa.invalid',now());
+\o /dev/null
 select set_config('sc008.token', current_setting('sc008.novo')::jsonb ->> 'convite', true) is not null as token;
+\o
 select pg_temp.check('H-CONVITE-CURTO-REJEITADO','H','maria',:MAR,
   'select public.vincular_minha_conta(left(current_setting(''sc008.token''), 63))::text','DENY:42501',null,'identidade ou convite invalido');
 select pg_temp.check('H-CADASTRO-DE-OUTRO-EMAIL-REJEITADO','H','outra pessoa',:OUT,
@@ -543,16 +688,20 @@ select pg_temp.assert_state('H-LOGIN-INDIVIDUAL-VINCULADO-AO-RESPONSAVEL','H',
   'auth_user_id bound by the existing invite model; convite consumed');
 select pg_temp.check('H-CONVITE-DE-USO-UNICO','H','maria',:MAR,
   'select public.vincular_minha_conta(current_setting(''sc008.token''))::text','DENY:42501',null,'identidade nao elegivel');
+\o /dev/null
 select set_config('sc008.maria', pg_temp.check('H-MARIA-ENTRA-COMO-GESTAO-VINCULA','H','gestor A',:GA,
   format('select public.criar_vinculo_responsavel(%L::uuid, %L::uuid, %L, false, true)::text',
     current_setting('sc008.novo')::jsonb ->> 'responsavel_id', 'e4000000-0000-0000-0000-000000000006', 'mae'),'OK'), true) is not null as maria_link;
+\o
 select pg_temp.check('H-MARIA-VE-SO-O-FILHO-VINCULADO','H','maria',:MAR,
   pg_temp.sql_meus_alunos(),'OK','SC008 Aluno A3');
 select pg_temp.check('H-MARIA-NAO-VE-ALUNOS-DE-OUTROS-RESPONSAVEIS','H','maria',:MAR,
   pg_temp.sql_matriculas(),'OK','SC008 Aluno A3|SC008 7B|ativa');
 -- Expired and reissued invites.
+\o /dev/null
 select set_config('sc008.exp', pg_temp.check('H-SETUP-RESPONSAVEL-PENDENTE','H','gestor A',:GA,
   pg_temp.sql_criar_responsavel('Pendente Expirado','pendente@sc008qa.invalid'),'OK'), true) is not null as pendente;
+\o
 insert into auth.users(id, email, email_confirmed_at) values
  ('e3000000-0000-0000-0000-00000000000c','pendente@sc008qa.invalid',now());
 update public.usuario_vinculo_convites set expires_at = now() - interval '1 minute'
@@ -560,8 +709,10 @@ update public.usuario_vinculo_convites set expires_at = now() - interval '1 minu
 select pg_temp.check('H-CONVITE-EXPIRADO-REJEITADO','H','pendente',:PEN,
   format('select public.vincular_minha_conta(%L)::text', current_setting('sc008.exp')::jsonb ->> 'convite'),
   'DENY:42501',null,'convite invalido');
+\o /dev/null
 select set_config('sc008.exp2', pg_temp.check('H-GESTAO-REENVIA-CONVITE','H','gestor A',:GA,
   format('select public.criar_convite_vinculo(%L::uuid)::text', (current_setting('sc008.exp')::jsonb ->> 'responsavel_id')::uuid),'OK'), true) is not null as exp2;
+\o
 select pg_temp.check('H-TOKEN-ANTIGO-INVALIDO-APOS-REENVIO','H','pendente',:PEN,
   format('select public.vincular_minha_conta(%L)::text', current_setting('sc008.exp')::jsonb ->> 'convite'),
   'DENY:42501',null,'convite invalido');
@@ -571,18 +722,43 @@ select pg_temp.check('H-REENVIO-SO-PELA-GESTAO','H','maria',:MAR,
   format('select public.criar_convite_vinculo(%L::uuid)::text', (current_setting('sc008.exp')::jsonb ->> 'responsavel_id')::uuid),
   'DENY:42501',null,'staff ativo requerido');
 
+-- M12 (reaudit): a consumed invite whose cadastro is STILL pending (administrative
+-- intervention, no session) must not bind a login. Distinct from H-CONVITE-DE-USO-UNICO,
+-- where the identity is already refused before consumed_at is consulted.
+\o /dev/null
+select set_config('sc008.m12', pg_temp.check('H-M12-SETUP-RESPONSAVEL-PENDENTE','H','gestor A',:GA,
+  pg_temp.sql_criar_responsavel('Consumido Antecipado','consumido@sc008qa.invalid'),'OK'), true) is not null as m12;
+\o
+insert into auth.users(id, email, email_confirmed_at) values
+ ('e3000000-0000-0000-0000-00000000000d','consumido@sc008qa.invalid',now());
+update public.usuario_vinculo_convites set consumed_at = now()
+ where usuario_id = (current_setting('sc008.m12')::jsonb ->> 'responsavel_id')::uuid;
+select pg_temp.assert_state('H-M12-CADASTRO-PENDENTE-E-CONVITE-CONSUMIDO','H',
+  (select auth_user_id is null and ativo from public.usuarios where id = (current_setting('sc008.m12')::jsonb ->> 'responsavel_id')::uuid)
+  and (select consumed_at is not null from public.usuario_vinculo_convites where usuario_id = (current_setting('sc008.m12')::jsonb ->> 'responsavel_id')::uuid),
+  'fixture: cadastro pendente (auth_user_id null) + consumed_at set out of band');
+select pg_temp.check('H-M12-CONVITE-CONSUMIDO-COM-CADASTRO-PENDENTE-REJEITADO','H','consumido',:CON,
+  format('select public.vincular_minha_conta(%L)::text', current_setting('sc008.m12')::jsonb ->> 'convite'),
+  'DENY:42501',null,'convite invalido');
+select pg_temp.assert_state('H-M12-NENHUM-LOGIN-FOI-VINCULADO','H',
+  (select auth_user_id is null from public.usuarios where id = (current_setting('sc008.m12')::jsonb ->> 'responsavel_id')::uuid),
+  'auth_user_id still null after the refused activation');
 -- ---------------------------------------------------------------------------
 -- Evidence and gate.
 -- ---------------------------------------------------------------------------
 \echo 'SC-008 responsáveis (PKG-1):'
-select id, criterion, actor, expected, observed, result, left(detail, 120) as detail from sc008_qa order by seq;
+-- Evidence keeps the behavior and masks any 64-hex invite token (first 4 … last 4).
+create function pg_temp.redact(p text) returns text language sql immutable as $r$
+  select regexp_replace(coalesce(p, ''), '([0-9a-f]{4})[0-9a-f]{56}([0-9a-f]{4})', '\1…\2', 'g') $r$;
+select id, criterion, actor, pg_temp.redact(expected) as expected, pg_temp.redact(observed) as observed,
+  result, pg_temp.redact(left(detail, 120)) as detail from sc008_qa order by seq;
 do $gate$
 declare v_fail bigint; v_total bigint; v_crit text;
 begin
   select count(*) filter (where result <> 'PASS'), count(*) into v_fail, v_total from sc008_qa;
   select string_agg(distinct criterion, ',' order by criterion) into v_crit from sc008_qa;
   if v_fail > 0 then raise exception 'SC008_RESPONSAVEIS gate: % of % checks failed', v_fail, v_total; end if;
-  if v_crit <> '1,2,3,4,5,6,7,8,H' then raise exception 'SC008_RESPONSAVEIS gate: criteria covered %', v_crit; end if;
+  if v_crit <> '1,10,2,3,4,5,6,7,8,9,H' then raise exception 'SC008_RESPONSAVEIS gate: criteria covered %', v_crit; end if;
   if v_total < 60 then raise exception 'SC008_RESPONSAVEIS gate: expected at least 60 checks, got %', v_total; end if;
   raise notice 'SC008_RESPONSAVEIS: PASS (% checks, criteria %)', v_total, v_crit;
 end $gate$;
@@ -592,7 +768,8 @@ do $clean$
 begin
   if exists (select 1 from public.tenants where id in ('e1000000-0000-0000-0000-000000000001','f1000000-0000-0000-0000-000000000001'))
      or exists (select 1 from auth.users where email like '%@sc008qa.invalid')
-     or exists (select 1 from public.vinculos_responsavel_aluno) then
+     or exists (select 1 from public.vinculos_responsavel_aluno)
+     or exists (select 1 from public.usuario_vinculo_convites c join public.usuarios u on u.id = c.usuario_id where u.email like '%@sc008qa.invalid') then
     raise exception 'SC008_RESPONSAVEIS_CLEANUP: FAIL (fixtures persisted after rollback)';
   end if;
 end $clean$;

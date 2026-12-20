@@ -4,7 +4,7 @@ import {
   meusAlunosVinculados, frequenciaDosVinculados, matriculasDosVinculados,
   tentativasDosVinculados, nomesDeTurmasEDisciplinas, resumoPorAluno,
 } from "./lib/apiResponsaveis";
-import { rotuloParentesco } from "./lib/vinculos";
+import { rotuloParentesco, erroSeguro } from "./lib/vinculos";
 import { useTema } from "./TemaContexto";
 
 // Portal do responsável (SC-008, PKG-1). Só mostra o que o banco devolve: as
@@ -40,7 +40,7 @@ export default function ResponsavelApp({ perfil, onLogout, toast }) {
         alunos: resumo.map((a) => ({ ...a, matricula: matriculas[a.id] ?? null })),
       });
     } catch (e) {
-      console.error(e);
+      console.error(erroSeguro(e));
       toast?.("Não foi possível carregar os dados do portal.");
       setEstado((s) => ({ ...s, carregando: false, erro: "Não foi possível carregar os dados dos alunos." }));
     }

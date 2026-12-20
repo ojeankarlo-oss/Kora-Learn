@@ -6,7 +6,7 @@ import {
 } from "./lib/apiResponsaveis";
 import {
   PARENTESCOS, rotuloParentesco, validarResponsavel, validarVinculo, validarRevogacao,
-  mensagemErroVinculo, linkConvite, formatarData,
+  mensagemErroVinculo, linkConvite, formatarData, erroSeguro,
 } from "./lib/vinculos";
 
 // SC-008 (PKG-1). A tela só orienta: perfil do responsável, escola, duplicidade,
@@ -43,7 +43,7 @@ export default function GestaoResponsaveis({ T, toast }) {
       setAlunos(as);
       setVinculos(vs);
     } catch (e) {
-      console.error(e);
+      console.error(erroSeguro(e));
       setErro("Não foi possível carregar os responsáveis.");
       setResponsaveis([]);
       setVinculos([]);
@@ -60,7 +60,7 @@ export default function GestaoResponsaveis({ T, toast }) {
       toast?.(sucesso);
       return true;
     } catch (e) {
-      console.error(e);
+      console.error(erroSeguro(e));
       toast?.(mensagemErroVinculo(e));
       return false;
     } finally {
@@ -149,6 +149,7 @@ export default function GestaoResponsaveis({ T, toast }) {
           <div style={{ fontWeight: 700, color: corInk }}>Convite de {convite.nome}</div>
           <div style={{ fontSize: 12, color: corMuted, margin: "4px 0 8px" }}>
             Válido por 24 horas, uso único. Envie ao responsável: ele cria a própria senha e fica ligado só aos alunos vinculados. Este link não será mostrado de novo.
+            O código fica depois do "#" do link: o navegador não o envia ao servidor nem o registra em logs de acesso.
           </div>
           <code style={{ display: "block", wordBreak: "break-all", fontSize: 12, background: "#F4F7F5", padding: 8, borderRadius: 8 }}>{linkConvite(convite.token)}</code>
           <button onClick={copiar} style={{ ...botao(), marginTop: 8 }}>Copiar link</button>{" "}

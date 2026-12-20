@@ -7,6 +7,8 @@ import fs from "node:fs";
 import {
   PARENTESCOS, parentescoInfo, rotuloParentesco, validarResponsavel, validarVinculo,
   validarRevogacao, formatarData, mascararConvite, linkConvite, mensagemErroVinculo,
+  rotaDoHash, capturarConviteDaUrl, convitePendente, limparConvitePendente,
+  erroSeguro, mensagemPrimeiroAcesso, CHAVE_CONVITE_PENDENTE,
 } from "../../src/lib/vinculos.js";
 import { resumoPorAluno } from "../../src/lib/resumoPortal.js";
 
@@ -147,4 +149,89 @@ test("resumo do portal: frequência geral e notas por aluno, sem misturar alunos
   assert.equal(r[0].autorizadoRetirar, true);
   assert.equal(resumoPorAluno([], [], [])[0], undefined);
   assert.equal(resumoPorAluno([{ aluno_id: "z", alunos: { nome: "Z" } }], [], [])[0].frequenciaGeral, null);
+});
+
+// ---------------------------------------------------------------------------
+// Reaudit P2 — convite em fragmento (token NÃO vazio), captura, limpeza e
+// reutilização; logs/erros sanitizados.
+// ---------------------------------------------------------------------------
+function memStorage() {
+  const m = new Map();
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), _m: m };
+}
+const TOKEN = "0123456789abcdef".repeat(4); // 64 hex, sintético
+
+test("linkConvite: token não vazio vai no FRAGMENTO, nunca na query string", () => {
+  globalThis.window = { location: { origin: "https://escola.invalid", pathname: "/Kora-Learn/" } };
+  const link = linkConvite(TOKEN);
+  delete globalThis.window;
+  assert.equal(link, `https://escola.invalid/Kora-Learn/#/primeiro-acesso?convite=${TOKEN}`);
+  const url = new URL(link);
+  assert.equal(url.search, "", "query string vazia: nada do convite vai para o servidor");
+  assert.ok(!url.pathname.includes(TOKEN));
+  assert.equal(rotaDoHash(url.hash), "#/primeiro-acesso");
+});
+
+test("captura: guarda o token, apaga o segredo da barra de endereço na hora", () => {
+  const storage = memStorage();
+  const calls = [];
+  const loc = { hash: `#/primeiro-acesso?convite=${TOKEN}`, pathname: "/Kora-Learn/", search: "?utm=x" };
+  const hist = { state: { k: 1 }, replaceState: (st, t, u) => calls.push([st, t, u]) };
+  assert.equal(capturarConviteDaUrl(loc, hist, storage), true);
+  assert.deepEqual(calls, [[{ k: 1 }, "", "/Kora-Learn/?utm=x#/primeiro-acesso"]]);
+  assert.equal(convitePendente(storage), TOKEN);
+  limparConvitePendente(storage);
+  assert.equal(convitePendente(storage), null);
+});
+
+test("captura: token com formato inválido não é guardado (mas sai da URL)", () => {
+  const storage = memStorage();
+  let url = null;
+  const loc = { hash: "#/primeiro-acesso?convite=curto", pathname: "/", search: "" };
+  capturarConviteDaUrl(loc, { state: null, replaceState: (s, t, u) => { url = u; } }, storage);
+  assert.equal(url, "/#/primeiro-acesso");
+  assert.equal(storage._m.has(CHAVE_CONVITE_PENDENTE), false);
+});
+
+test("captura: sem convite no fragmento não mexe em nada", () => {
+  const storage = memStorage();
+  let called = false;
+  assert.equal(capturarConviteDaUrl({ hash: "#/aluno", pathname: "/", search: "" }, { replaceState: () => { called = true; } }, storage), false);
+  assert.equal(called, false);
+  assert.equal(convitePendente(storage), null);
+});
+
+test("captura: token maiúsculo é normalizado; valor adulterado no storage é ignorado", () => {
+  const storage = memStorage();
+  capturarConviteDaUrl({ hash: `#/primeiro-acesso?convite=${TOKEN.toUpperCase()}`, pathname: "/", search: "" }, { state: null, replaceState: () => {} }, storage);
+  assert.equal(convitePendente(storage), TOKEN);
+  storage.setItem(CHAVE_CONVITE_PENDENTE, "x".repeat(64));
+  assert.equal(convitePendente(storage), null);
+});
+
+test("erroSeguro: nunca devolve objeto cru, detalhe, hint, URL ou token", () => {
+  const token = TOKEN;
+  const bruto = {
+    code: "42501", message: "permission denied for function criar_responsavel", details: `row ${token}`,
+    hint: "https://x.invalid/?convite=" + token, name: "PostgrestError",
+  };
+  const seguro = erroSeguro(bruto);
+  assert.deepEqual(Object.keys(seguro).sort(), ["code", "message"]);
+  assert.equal(seguro.message, "permission denied for function");
+  const serial = JSON.stringify(seguro);
+  assert.ok(!serial.includes(token) && !serial.includes("x.invalid"));
+  assert.deepEqual(erroSeguro({ code: "23514", message: "motivo da revogacao invalido" }), { code: "23514", message: "motivo da revogacao invalido" });
+  assert.deepEqual(erroSeguro({ code: "XX999", message: "detalhe interno qualquer" }), { code: "XX999", message: "erro desconhecido" });
+  assert.deepEqual(erroSeguro(new TypeError("Failed to fetch ?convite=" + token)), { code: null, message: "falha de conexao" });
+  assert.deepEqual(erroSeguro(null), { code: null, message: "falha de conexao" });
+  assert.deepEqual(erroSeguro({ code: "XX999", message: 'new row violates row-level security policy for table "x"' }), { code: "XX999", message: "row-level security" });
+});
+
+test("mensagemPrimeiroAcesso: só lista fechada; qualquer outra vira texto genérico", () => {
+  assert.match(mensagemPrimeiroAcesso("convite invalido"), /inválido ou expirou/);
+  assert.match(mensagemPrimeiroAcesso("cadastro ausente ou ambiguo"), /e-mail do cadastro/);
+  assert.match(mensagemPrimeiroAcesso("identidade nao elegivel"), /já ativou/);
+  const eco = mensagemPrimeiroAcesso("boom ?convite=" + TOKEN);
+  assert.match(eco, /peça um novo convite/);
+  assert.ok(!eco.includes(TOKEN));
 });

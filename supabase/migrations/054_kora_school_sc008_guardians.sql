@@ -123,10 +123,19 @@ DECLARE
   v_aluno public.usuarios%ROWTYPE;
   v_motivo text := regexp_replace(btrim(coalesce(NEW.revogado_motivo, '')), '\s+', ' ', 'g');
 BEGIN
-  -- An application session may only write its own school (checked before any
-  -- lookup, so another school's ids cannot be probed through trigger messages).
-  IF auth.uid() IS NOT NULL AND NEW.tenant_id IS DISTINCT FROM public.current_tenant_id() THEN
-    RAISE EXCEPTION 'escrita fora da escola da sessao' USING ERRCODE = '42501';
+  -- P2 (reaudit): authority of the SESSION ACTOR comes before any lookup. A non-staff
+  -- session (professor, aluno, responsável) gets the same refusal whether the
+  -- responsável/aluno ids exist, belong to another profile or are inactive, so the
+  -- trigger cannot be used to probe other users. Another school's write is refused
+  -- first (nothing about that school's data is touched). Only sessions without
+  -- auth.uid() (migration owner, service_role) reach the lookups below.
+  IF auth.uid() IS NOT NULL THEN
+    IF NEW.tenant_id IS DISTINCT FROM public.current_tenant_id() THEN
+      RAISE EXCEPTION 'escrita fora da escola da sessao' USING ERRCODE = '42501';
+    END IF;
+    IF NOT public.is_staff() THEN
+      RAISE EXCEPTION 'gestao ativa da escola requerida' USING ERRCODE = '42501';
+    END IF;
   END IF;
 
   IF TG_OP = 'INSERT' THEN
@@ -201,6 +210,31 @@ REVOKE EXECUTE ON FUNCTION public.sc008_guard_vinculo_responsavel() FROM PUBLIC,
 --    current_tenant_id()); they expose a boolean, never a list, so they cannot
 --    be used to enumerate other schools or unlinked students.
 -- ---------------------------------------------------------------------------
+-- Current eligibility of a user of the caller's school (profile + active). SECURITY
+-- DEFINER so the check is deterministic (RLS on usuarios never hides the answer from
+-- the helper); it only reads usuarios of current_tenant_id() and returns a boolean.
+CREATE OR REPLACE FUNCTION public.sc008_usuario_elegivel(p_usuario_id uuid, p_perfil text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT auth.uid() IS NOT NULL AND p_usuario_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM public.usuarios u
+    WHERE u.id = p_usuario_id
+      AND u.tenant_id = public.current_tenant_id()
+      AND u.ativo IS TRUE
+      AND u.perfil::text = p_perfil
+  );
+$$;
+
+-- P1 (reaudit): authorization is continuous, never a snapshot taken at link creation.
+-- The link must be active AND, at read time, the titular must still be an active
+-- responsável and the student an active aluno, both in the session's school. A
+-- responsável converted into professor loses the academic access derived from the old
+-- link immediately; a deactivated student is no longer reachable; a revoked link cuts
+-- access. Nothing here depends on the browser refreshing its profile.
 CREATE OR REPLACE FUNCTION public.responsavel_vinculado(p_aluno_id uuid)
 RETURNS boolean
 LANGUAGE sql
@@ -208,12 +242,17 @@ STABLE
 SECURITY DEFINER
 SET search_path = ''
 AS $$
-  SELECT auth.uid() IS NOT NULL AND p_aluno_id IS NOT NULL AND EXISTS (
+  SELECT auth.uid() IS NOT NULL AND p_aluno_id IS NOT NULL
+    AND public.sc008_usuario_elegivel(public.current_usuario_id(), 'responsavel')
+    AND public.sc008_usuario_elegivel(p_aluno_id, 'aluno')
+    AND EXISTS (
     SELECT 1 FROM public.vinculos_responsavel_aluno v
     WHERE v.responsavel_id = public.current_usuario_id()
       AND v.tenant_id = public.current_tenant_id()
       AND v.aluno_id = p_aluno_id
       AND v.ativo IS TRUE
+      AND public.sc008_usuario_elegivel(v.responsavel_id, 'responsavel')
+      AND public.sc008_usuario_elegivel(v.aluno_id, 'aluno')
   );
 $$;
 
@@ -227,18 +266,24 @@ STABLE
 SECURITY DEFINER
 SET search_path = ''
 AS $$
-  SELECT auth.uid() IS NOT NULL AND p_turma_id IS NOT NULL AND EXISTS (
+  SELECT auth.uid() IS NOT NULL AND p_turma_id IS NOT NULL
+    AND public.sc008_usuario_elegivel(public.current_usuario_id(), 'responsavel')
+    AND EXISTS (
     SELECT 1
     FROM public.vinculos_responsavel_aluno v
     JOIN public.matriculas m ON m.usuario_id = v.aluno_id AND m.tenant_id = v.tenant_id
     WHERE v.responsavel_id = public.current_usuario_id()
       AND v.tenant_id = public.current_tenant_id()
       AND v.ativo IS TRUE
+      AND public.sc008_usuario_elegivel(v.responsavel_id, 'responsavel')
+      AND public.sc008_usuario_elegivel(v.aluno_id, 'aluno')
       AND m.turma_id = p_turma_id
       AND m.situacao = 'ativa'
   );
 $$;
 
+REVOKE ALL ON FUNCTION public.sc008_usuario_elegivel(uuid, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sc008_usuario_elegivel(uuid, text) TO authenticated;
 REVOKE ALL ON FUNCTION public.responsavel_vinculado(uuid) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.responsavel_na_turma(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.responsavel_vinculado(uuid) TO authenticated;
@@ -270,14 +315,20 @@ CREATE POLICY vinculos_staff_update ON public.vinculos_responsavel_aluno
   FOR UPDATE TO authenticated
   USING (tenant_id = public.current_tenant_id() AND public.is_staff())
   WITH CHECK (tenant_id = public.current_tenant_id() AND public.is_staff());
--- The responsável sees the own active links (to know the authorized students).
+-- The responsável sees the own active links (to know the authorized students) only
+-- while still an active responsável of the school; the student sees who follows them
+-- only while still an active aluno (P1, same rule as the portal helpers).
 CREATE POLICY vinculos_responsavel_select_self ON public.vinculos_responsavel_aluno
   FOR SELECT TO authenticated
-  USING (responsavel_id = public.current_usuario_id() AND tenant_id = public.current_tenant_id() AND ativo IS TRUE);
+  USING (responsavel_id = public.current_usuario_id() AND tenant_id = public.current_tenant_id() AND ativo IS TRUE
+         AND public.sc008_usuario_elegivel(responsavel_id, 'responsavel')
+         AND public.sc008_usuario_elegivel(aluno_id, 'aluno'));
 -- The student sees who is authorized to follow them.
 CREATE POLICY vinculos_aluno_select_self ON public.vinculos_responsavel_aluno
   FOR SELECT TO authenticated
-  USING (aluno_id = public.current_usuario_id() AND tenant_id = public.current_tenant_id() AND ativo IS TRUE);
+  USING (aluno_id = public.current_usuario_id() AND tenant_id = public.current_tenant_id() AND ativo IS TRUE
+         AND public.sc008_usuario_elegivel(aluno_id, 'aluno')
+         AND public.sc008_usuario_elegivel(responsavel_id, 'responsavel'));
 
 -- Portal read policies (permissive: OR'ed with the existing self/staff policies,
 -- which are not modified). Only linked, active students of the same school.
@@ -523,7 +574,8 @@ BEGIN
   SELECT string_agg(f::text, ', ') INTO v_open
   FROM unnest(ARRAY[
     'public.responsavel_vinculado(uuid)'::regprocedure,
-    'public.responsavel_na_turma(uuid)'::regprocedure]) AS f
+    'public.responsavel_na_turma(uuid)'::regprocedure,
+    'public.sc008_usuario_elegivel(uuid,text)'::regprocedure]) AS f
   WHERE NOT (SELECT prosecdef FROM pg_catalog.pg_proc WHERE oid = f)
      OR pg_catalog.has_function_privilege('anon', f, 'EXECUTE')
      OR NOT pg_catalog.has_function_privilege('authenticated', f, 'EXECUTE')
@@ -545,6 +597,38 @@ BEGIN
   -- P6: no link exists at creation time (nothing was backfilled or invented).
   IF EXISTS (SELECT 1 FROM public.vinculos_responsavel_aluno) THEN
     RAISE EXCEPTION 'KORA 054 POSTCONDITION: unexpected rows in vinculos_responsavel_aluno' USING ERRCODE = '23514';
+  END IF;
+
+  -- P7 (reaudit P1): continuous authorization is wired into the read side. Both portal
+  -- helpers and both self policies must check the CURRENT eligibility of the two ends
+  -- (responsável and aluno) of the link, not just its existence.
+  SELECT string_agg(nome, ', ') INTO v_open FROM (
+    SELECT 'responsavel_vinculado' AS nome
+    WHERE pg_get_functiondef('public.responsavel_vinculado(uuid)'::regprocedure) NOT LIKE '%sc008_usuario_elegivel(public.current_usuario_id(), ''responsavel'')%'
+       OR pg_get_functiondef('public.responsavel_vinculado(uuid)'::regprocedure) NOT LIKE '%sc008_usuario_elegivel(p_aluno_id, ''aluno'')%'
+       OR pg_get_functiondef('public.responsavel_vinculado(uuid)'::regprocedure) NOT LIKE '%sc008_usuario_elegivel(v.responsavel_id, ''responsavel'')%'
+       OR pg_get_functiondef('public.responsavel_vinculado(uuid)'::regprocedure) NOT LIKE '%sc008_usuario_elegivel(v.aluno_id, ''aluno'')%'
+    UNION ALL
+    SELECT 'responsavel_na_turma'
+    WHERE pg_get_functiondef('public.responsavel_na_turma(uuid)'::regprocedure) NOT LIKE '%sc008_usuario_elegivel(public.current_usuario_id(), ''responsavel'')%'
+       OR pg_get_functiondef('public.responsavel_na_turma(uuid)'::regprocedure) NOT LIKE '%sc008_usuario_elegivel(v.responsavel_id, ''responsavel'')%'
+       OR pg_get_functiondef('public.responsavel_na_turma(uuid)'::regprocedure) NOT LIKE '%sc008_usuario_elegivel(v.aluno_id, ''aluno'')%'
+    UNION ALL
+    SELECT p.polname::text
+    FROM pg_catalog.pg_policy p
+    WHERE p.polrelid = 'public.vinculos_responsavel_aluno'::regclass
+      AND p.polname IN ('vinculos_responsavel_select_self', 'vinculos_aluno_select_self')
+      AND (pg_get_expr(p.polqual, p.polrelid) NOT LIKE '%sc008_usuario_elegivel(responsavel_id%'
+           OR pg_get_expr(p.polqual, p.polrelid) NOT LIKE '%sc008_usuario_elegivel(aluno_id%'
+           OR p.polcmd <> 'r')
+    UNION ALL
+    SELECT 'vinculos_*_self policies'
+    WHERE (SELECT count(*) FROM pg_catalog.pg_policy p
+            WHERE p.polrelid = 'public.vinculos_responsavel_aluno'::regclass
+              AND p.polname IN ('vinculos_responsavel_select_self', 'vinculos_aluno_select_self')) <> 2
+  ) x;
+  IF v_open IS NOT NULL THEN
+    RAISE EXCEPTION 'KORA 054 POSTCONDITION: continuous authorization missing in: %', v_open USING ERRCODE = '42501';
   END IF;
 END
 $postconditions$;
