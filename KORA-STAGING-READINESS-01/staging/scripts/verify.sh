@@ -12,6 +12,8 @@
 #                              + QA SQL do PR-PILOT-01 no Postgres do stack Supabase
 #      verify.sh sc009      -> PKG-2: cadastro de estudantes e matrícula oficial pela API real
 #                              (tests/sc009) + QA SQL e corrida de duas sessões no Postgres do stack
+#      verify.sh sc012      -> PKG-3: notas, médias e boletim pela API real (tests/sc012)
+#                              + QA SQL do PKG-3 no Postgres do stack
 set -uo pipefail
 PHASE="${1:-api}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -98,6 +100,17 @@ case "$PHASE" in
     # Duas sessões reais disputando a última vaga (fixtures próprias, removidas ao final).
     run_suite "sc009-corrida-duas-sessoes" env SC009_DB_URL="$KORA_STG_DB_URL" \
       bash "$REPO_ROOT/tests/school/sc009-concorrencia.sh"
+    ;;
+  sc012)
+    # Uma execução por stack: cria os anos "PKG-3 API 2039" e "PKG-3 UI 2040" na Escola A.
+    for f in "$STG_DIR"/tests/sc012/[0-9][0-9]-*.test.mjs; do
+      id="sc012-$(basename "$f" .test.mjs)"
+      run_suite "$id" node --test --test-concurrency=1 \
+        --test-reporter=spec --test-reporter-destination=stdout \
+        --test-reporter=junit --test-reporter-destination="$OUT/junit-$id.xml" "$f"
+    done
+    run_suite "sc012-sql-pkg3" psql "$KORA_STG_DB_URL" -v ON_ERROR_STOP=1 -q \
+      -f "$REPO_ROOT/tests/school/sql/sc012_notas_boletim_qa.sql"
     ;;
   *) echo "fase desconhecida: $PHASE"; exit 2 ;;
 esac

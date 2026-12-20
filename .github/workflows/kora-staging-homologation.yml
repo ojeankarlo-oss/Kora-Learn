@@ -3,6 +3,7 @@
 # STAGING-SC004-01: rebaseado na main a0bd364 (migrations 001-052, SC-004 + Issue #13);
 # PR-PILOT-01: migrations 001-053 (SC-005 + criação de turmas); suítes sc005 (API, UI, QA SQL).
 # PKG-2: migrations 001-055 (SC-008 + SC-009); suítes sc009 (API, UI, QA SQL, corrida de duas sessões).
+# PKG-3: migrations 001-056 (SC-012); suítes sc012 (API, UI, QA SQL).
 # acrescenta seed SC-004, jornadas SC-004 por API e por UI e um veredito SC-004 próprio.
 # Ativo SOMENTE em branches staging/homologation-**; nunca em main; nunca abre PR.
 # Não usa secrets do repositório, não tem permissão de Pages/deploy. Stack Supabase
@@ -36,8 +37,8 @@ jobs:
       # e provision.sh exporta KORA_STG_WORKDIR via GITHUB_ENV para os passos seguintes.
       KORA_STG_REPORT_DIR: ${{ github.workspace }}/KORA-STAGING-READINESS-01/staging/reports
       # Identidade da execução. STAGING-SC004-01 = migrations canônicas 001..052, sem candidato.
-      KORA_STG_RUN_LABEL: pkg-2
-      KORA_STG_EXPECT_LAST_MIGRATION: '055'
+      KORA_STG_RUN_LABEL: pkg-3
+      KORA_STG_EXPECT_LAST_MIGRATION: '056'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -156,6 +157,23 @@ jobs:
           fi
           KORA_STG_E2E_JUNIT="$KORA_STG_REPORT_DIR/junit-e2e-sc009.xml" npx playwright test --config playwright.config.mjs sc009/
 
+      # PKG-3: SC-012 notas, médias e boletim (API real, QA SQL).
+      - name: SC-012 journeys via real API + PKG-3 SQL QA
+        id: sc012api
+        continue-on-error: true
+        run: bash "$STG/scripts/verify.sh" sc012
+
+      - name: SC-012 UI journeys (Playwright, same local stack)
+        id: sc012e2e
+        continue-on-error: true
+        run: |
+          cd "$STG/e2e"
+          if ! curl -sf http://127.0.0.1:4173/Kora-Learn/ >/dev/null; then
+            (cd "$GITHUB_WORKSPACE" && npx vite preview --outDir "$RUNNER_TEMP/kora-stg-dist" --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/preview-sc012.log" 2>&1 &)
+            for i in $(seq 1 30); do curl -sf http://127.0.0.1:4173/Kora-Learn/ >/dev/null && break; sleep 1; done
+          fi
+          KORA_STG_E2E_JUNIT="$KORA_STG_REPORT_DIR/junit-e2e-sc012.xml" npx playwright test --config playwright.config.mjs sc012/
+
       - name: Recovery - restart Postgres and re-verify persistence
         id: restart
         continue-on-error: true
@@ -232,6 +250,8 @@ jobs:
           R_SC005_E2E: ${{ steps.sc005e2e.outcome }}
           R_SC009_API: ${{ steps.sc009api.outcome }}
           R_SC009_E2E: ${{ steps.sc009e2e.outcome }}
+          R_SC012_API: ${{ steps.sc012api.outcome }}
+          R_SC012_E2E: ${{ steps.sc012e2e.outcome }}
         run: |
           fail=0
           # Veredito SC-004 isolado (não substitui o gate completo abaixo).
@@ -258,7 +278,15 @@ jobs:
           done
           if (( sc009 )); then echo "KORA STAGING PKG-2 FUNCTIONAL [$KORA_STG_RUN_LABEL]: BLOCKED"
           else echo "KORA STAGING PKG-2 FUNCTIONAL [$KORA_STG_RUN_LABEL]: PASS (ainda requer auditoria independente)"; fi
-          for v in R_API R_BUILD R_E2E R_RESTART R_REPROVISION R_SQL R_REDACT R_SC004_API R_SC004_E2E R_SC005_API R_SC005_E2E R_SC009_API R_SC009_E2E; do
+          # Veredito PKG-3 (SC-012) isolado (não substitui o gate completo abaixo).
+          sc012=0
+          for v in R_BUILD R_SC012_API R_SC012_E2E R_REDACT; do
+            echo "$v=${!v}"
+            [[ "${!v}" == "success" ]] || sc012=1
+          done
+          if (( sc012 )); then echo "KORA STAGING PKG-3 FUNCTIONAL [$KORA_STG_RUN_LABEL]: BLOCKED"
+          else echo "KORA STAGING PKG-3 FUNCTIONAL [$KORA_STG_RUN_LABEL]: PASS (ainda requer auditoria independente)"; fi
+          for v in R_API R_BUILD R_E2E R_RESTART R_REPROVISION R_SQL R_REDACT R_SC004_API R_SC004_E2E R_SC005_API R_SC005_E2E R_SC009_API R_SC009_E2E R_SC012_API R_SC012_E2E; do
             echo "$v=${!v}"
             [[ "${!v}" == "success" ]] || fail=1
           done
