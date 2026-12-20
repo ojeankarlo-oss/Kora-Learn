@@ -26,6 +26,7 @@ import RH from "./RH";
 import Cursos from "./Cursos";
 import VinculosProfessorTurma from "./VinculosProfessorTurma";
 import GestaoAnoLetivoTurmas from "./GestaoAnoLetivoTurmas";
+import GestaoMatriculas from "./GestaoMatriculas";
 import GestaoResponsaveis from "./GestaoResponsaveis";
 import ResponsavelApp from "./ResponsavelApp";
 import Chamada from "./Chamada";
@@ -1318,6 +1319,7 @@ function GestorApp({ perfil, onLogout, toast, setTema }) {
     )}
     {activeTab === "alunos" && (
       <>
+        <GestaoMatriculas T={T} toast={toast} onMatriculado={carregarMatriculas} />
         <div style={{ marginTop: 24, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Eyebrow>Alunos matriculados</Eyebrow>
           <button onClick={carregarMatriculas} style={{ background: "none", border: "none", color: T.forest, fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 4 }}>

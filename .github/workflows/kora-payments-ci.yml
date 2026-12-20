@@ -373,6 +373,13 @@ jobs:
           psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc008_responsaveis_qa.sql
           node --test tests/school/sc008-responsaveis.test.mjs
 
+      - name: Run SC-009 student registration, enrollment and concurrency tests (PKG-2)
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc009_matriculas_qa.sql
+          bash tests/school/sc009-concorrencia.sh
+          node --test tests/school/sc009-matriculas.test.mjs
+
       - name: Check PostgREST embeds against the migrated FK catalog (Issue 15)
         run: |
           set -euo pipefail
