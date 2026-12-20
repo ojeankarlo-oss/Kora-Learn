@@ -10,6 +10,8 @@
 #                              + QA SQL da Issue #13 no Postgres do stack Supabase
 #      verify.sh sc005      -> PR-PILOT-01: SC-005 + criação de turmas pela API real (tests/sc005)
 #                              + QA SQL do PR-PILOT-01 no Postgres do stack Supabase
+#      verify.sh sc009      -> PKG-2: cadastro de estudantes e matrícula oficial pela API real
+#                              (tests/sc009) + QA SQL e corrida de duas sessões no Postgres do stack
 set -uo pipefail
 PHASE="${1:-api}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -82,6 +84,20 @@ case "$PHASE" in
     # QA SQL do PR-PILOT-01 (fixtures próprias *.invalid, transação revertida e verificada).
     run_suite "sc005-sql-pr-pilot-01" psql "$KORA_STG_DB_URL" -v ON_ERROR_STOP=1 -q \
       -f "$REPO_ROOT/tests/school/sql/sc005_pr_pilot_01_qa.sql"
+    ;;
+  sc009)
+    # Uma execução por stack: cria o ano "PKG-2 API 2038" e turmas na Escola A.
+    for f in "$STG_DIR"/tests/sc009/[0-9][0-9]-*.test.mjs; do
+      id="sc009-$(basename "$f" .test.mjs)"
+      run_suite "$id" node --test --test-concurrency=1 \
+        --test-reporter=spec --test-reporter-destination=stdout \
+        --test-reporter=junit --test-reporter-destination="$OUT/junit-$id.xml" "$f"
+    done
+    run_suite "sc009-sql-pkg2" psql "$KORA_STG_DB_URL" -v ON_ERROR_STOP=1 -q \
+      -f "$REPO_ROOT/tests/school/sql/sc009_matriculas_qa.sql"
+    # Duas sessões reais disputando a última vaga (fixtures próprias, removidas ao final).
+    run_suite "sc009-corrida-duas-sessoes" env SC009_DB_URL="$KORA_STG_DB_URL" \
+      bash "$REPO_ROOT/tests/school/sc009-concorrencia.sh"
     ;;
   *) echo "fase desconhecida: $PHASE"; exit 2 ;;
 esac
