@@ -60,6 +60,7 @@ enroll() {
   local label=$1 aluno=$2 turma=$3 hold=$4 iso=${5:-}
   PGAPPNAME="sc009-race-$label" "${PSQL[@]}" > "$OUT/$label.out" 2>&1 <<SQL
 begin ${iso:+isolation level $iso};
+select set_config('request.jwt.claim.sub', '$G_AUTH', true) is not null;
 select set_config('request.jwt.claims', '{"sub":"$G_AUTH","role":"authenticated"}', true) is not null;
 set local role authenticated;
 select 'MATRICULA=' || public.matricular_estudante('$aluno'::uuid, '$turma'::uuid);
