@@ -8,9 +8,10 @@
 #   R3  same student, two classes of the same course/year at once: exactly one wins.
 #   R4  REPEATABLE READ on a capped class is refused (fail closed).
 # Fixtures are committed (both sessions must see them) and always removed at exit.
-# Uses the libpq environment of the caller (PGHOST/PGPORT/PGUSER/PGDATABASE...).
+# Uses the libpq environment of the caller (PGHOST/PGPORT/PGUSER/PGDATABASE...), or the
+# connection URI in SC009_DB_URL when set (ephemeral staging stack).
 set -uo pipefail
-PSQL=(psql -X -q -v ON_ERROR_STOP=1 -At)
+PSQL=(psql ${SC009_DB_URL:+"$SC009_DB_URL"} -X -q -v ON_ERROR_STOP=1 -At)
 OUT=$(mktemp -d)
 FAIL=0
 T=ab900000-0000-0000-0000-000000000001        # tenant
