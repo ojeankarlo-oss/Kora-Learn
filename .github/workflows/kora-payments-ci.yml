@@ -380,6 +380,12 @@ jobs:
           bash tests/school/sc009-concorrencia.sh
           node --test tests/school/sc009-matriculas.test.mjs
 
+      - name: Run SC-012 grades and report card tests (PKG-3)
+        run: |
+          set -euo pipefail
+          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc012_notas_boletim_qa.sql
+          node --test tests/school/sc012-notas.test.mjs
+
       - name: Check PostgREST embeds against the migrated FK catalog (Issue 15)
         run: |
           set -euo pipefail

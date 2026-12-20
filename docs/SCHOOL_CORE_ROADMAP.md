@@ -21,7 +21,7 @@ Use these statuses: **CLOSED**, **AUDIT**, **GAP IDENTIFIED**, **IMPLEMENTATION*
 | SC-009 | Enrollment and academic relationships | IMPLEMENTATION — PKG-2 (migration 055): official enrollment, duplicates, capacity under lock; Draft PR awaiting independent audit |
 | SC-010 | Attendance | NOT STARTED |
 | SC-011 | Assessments, authorization, and secrecy | IMPLEMENTATION — historical failures under remediation (PILOT-READINESS-01) |
-| SC-012 | Grades and academic results | GAP IDENTIFIED — product gap, to prioritise |
+| SC-012 | Grades and academic results | IMPLEMENTATION — PKG-3 (migration 056): grades per enrollment/subject/period, means, report card, period closing, justified corrections; Draft PR awaiting independent audit |
 | SC-013 | Portals, documents, and final school workflows | NOT STARTED |
 | SC-014 | Automated end-to-end school homologation | NOT STARTED |
 | SC-015 | Student/payer relationship and financial completion | NOT STARTED |

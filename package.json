@@ -13,6 +13,7 @@
     "test:school:sc011": "node --test tests/school/sc011-questoes.test.mjs",
     "test:school:sc005": "node --test tests/school/sc005-ano-letivo.test.mjs",
     "test:school:sc009": "node --test tests/school/sc009-matriculas.test.mjs",
+    "test:school:sc012": "node --test tests/school/sc012-notas.test.mjs",
     "test:p0:boundaries": "node scripts/kora-p0-tenant-boundaries.mjs",
     "test:payments": "node --test tests/payments/*.test.mjs",
     "test:payments:auth": "node --test tests/payments/payment-api-auth.test.mjs",
