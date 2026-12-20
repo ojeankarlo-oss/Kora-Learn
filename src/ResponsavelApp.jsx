@@ -6,6 +6,7 @@ import {
 } from "./lib/apiResponsaveis";
 import { rotuloParentesco, erroSeguro } from "./lib/vinculos";
 import { useTema } from "./TemaContexto";
+import { BoletimDoAluno } from "./NotasBoletim";
 
 // Portal do responsável (SC-008, PKG-1). Só mostra o que o banco devolve: as
 // policies da migration 054 liberam exclusivamente alunos com vínculo ativo na
@@ -144,6 +145,11 @@ export default function ResponsavelApp({ perfil, onLogout, toast }) {
                 ))}
               </div>
             )}
+
+            <details style={{ marginTop: 12 }} data-testid={`responsavel-boletim-${a.nome}`}>
+              <summary style={{ fontSize: 13, fontWeight: 700, color: corForest, cursor: "pointer" }}>Boletim escolar</summary>
+              <div style={{ marginTop: 8 }}><BoletimDoAluno alunoId={a.id} T={T} /></div>
+            </details>
 
             {a.frequencia.length === 0 && a.notas.length === 0 && (
               <div style={{ fontSize: 12, color: corMuted, marginTop: 10 }}>Ainda não há chamadas registradas para este aluno.</div>

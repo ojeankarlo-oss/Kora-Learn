@@ -52,3 +52,4 @@
 053_kora_school_sc005_academic_year_classes.sql
 054_kora_school_sc008_guardians.sql
 055_kora_school_sc009_enrollment.sql
+056_kora_school_sc012_grades_report_card.sql

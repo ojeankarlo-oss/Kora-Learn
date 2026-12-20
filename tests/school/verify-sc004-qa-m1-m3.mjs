@@ -20,10 +20,12 @@ const sc005='053_kora_school_sc005_academic_year_classes.sql';
 const sc008='054_kora_school_sc008_guardians.sql';
 // PKG-2: the new 055 (SC-009 matrículas).
 const sc009='055_kora_school_sc009_enrollment.sql';
+// PKG-3: the new 056 (SC-012 notas, médias e boletim).
+const sc012='056_kora_school_sc012_grades_report_card.sql';
 assert.equal(git('diff','--name-status',base,'--','supabase/migrations').trim(),
-  'A\tsupabase/migrations/'+acl052+'\nA\tsupabase/migrations/'+sc005+'\nA\tsupabase/migrations/'+sc008+'\nA\tsupabase/migrations/'+sc009);
+  'A\tsupabase/migrations/'+acl052+'\nA\tsupabase/migrations/'+sc005+'\nA\tsupabase/migrations/'+sc008+'\nA\tsupabase/migrations/'+sc009+'\nA\tsupabase/migrations/'+sc012);
 const inventoryPath='tests/school/sc004-r58-migrations.txt';
-assert.equal(read(inventoryPath),original(inventoryPath)+acl052+'\n'+sc005+'\n'+sc008+'\n'+sc009+'\n');
+assert.equal(read(inventoryPath),original(inventoryPath)+acl052+'\n'+sc005+'\n'+sc008+'\n'+sc009+'\n'+sc012+'\n');
 // Workflows are frozen at the independently audited PR #10 HEAD; only the two
 // reviewed 052 steps may be added, and nothing else may change.
 const workflowBase='95c3d8f932a72131a6ad52f4f08e5d229a708a7b';
@@ -50,7 +52,9 @@ const [wfWithoutSc005,sc005Step]=cutStep(wfWithoutSc011,'Run SC-005 academic yea
 // PKG-1: one reviewed SC-008 responsáveis / guardian link step.
 const [wfWithoutSc008,sc008Step]=cutStep(wfWithoutSc005,'Run SC-008 responsáveis and guardian link tests (PKG-1)');
 // PKG-2: one reviewed SC-009 enrollment / concurrency step.
-const [wfRest,sc009Step]=cutStep(wfWithoutSc008,'Run SC-009 student registration, enrollment and concurrency tests (PKG-2)');
+const [wfWithoutSc009,sc009Step]=cutStep(wfWithoutSc008,'Run SC-009 student registration, enrollment and concurrency tests (PKG-2)');
+// PKG-3: one reviewed SC-012 grades / report card step.
+const [wfRest,sc012Step]=cutStep(wfWithoutSc009,'Run SC-012 grades and report card tests (PKG-3)');
 assert.equal(wfRest,git('show',workflowBase+':'+wfPath).replaceAll('\r\n','\n'));
 assert(wf.indexOf(aclStep)<wf.indexOf('      - name: Validate and replay canonical migrations\n'));
 for(const token of ['CREATE DATABASE $db TEMPLATE kora_ci','tests/security/sql/acl052_snapshot.sql',
@@ -90,7 +94,11 @@ assert.equal(sc009Step,'      - name: Run SC-009 student registration, enrollmen
   +'          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc009_matriculas_qa.sql\n'
   +'          bash tests/school/sc009-concorrencia.sh\n'
   +'          node --test tests/school/sc009-matriculas.test.mjs\n\n');
-for(const step of [aclStep,staticStep,uiStep,embedStep,sc011Step,sc005Step,sc008Step,sc009Step]){
+assert(wf.indexOf(sc012Step)>wf.indexOf(sc009Step));
+assert.equal(sc012Step,'      - name: Run SC-012 grades and report card tests (PKG-3)\n        run: |\n          set -euo pipefail\n'
+  +'          psql -v ON_ERROR_STOP=1 -f tests/school/sql/sc012_notas_boletim_qa.sql\n'
+  +'          node --test tests/school/sc012-notas.test.mjs\n\n');
+for(const step of [aclStep,staticStep,uiStep,embedStep,sc011Step,sc005Step,sc008Step,sc009Step,sc012Step]){
   assert(!/\|\|\s*(true|:)\b|continue-on-error|exit 0/.test(step),'052 steps must not swallow failures');
 }
 assert(/^          set -euo pipefail$/m.test(aclStep));
@@ -104,12 +112,12 @@ for(const v of ['verify-sc004-r58.mjs','verify-sc004-auth-acl.mjs','verify-sc004
 assert(staticStep.includes('node tests/security/verify-acl052.mjs'));
 // The runner freeze admits only the reviewed socket-to-loopback readiness delta
 // and the canonical inventory count: 50 -> 51 with 052, 51 -> 52 with 053 (PR-PILOT-01),
-// 52 -> 53 with 054 (PKG-1, SC-008), 53 -> 54 with 055 (PKG-2, SC-009).
+// 52 -> 53 with 054 (PKG-1, SC-008), 53 -> 54 with 055 (PKG-2, SC-009), 54 -> 55 with 056 (PKG-3, SC-012).
 const runnerPath='tests/school/run-sc004-r58.sh';
 const oldReady='pg_isready -U supabase_admin -d kora_ci';
 const tcpReady='pg_isready -h 127.0.0.1 -p 5432 -U supabase_admin -d kora_ci';
 const oldCount="[[ ${#migrations[@]} == 50 && ${#expected_migrations[@]} == 50 ]] || {\n  echo 'BLOCKED: expected 49 historical migrations plus SC004 ACL migration 051' >&2; exit 2;";
-const newCount="[[ ${#migrations[@]} == 54 && ${#expected_migrations[@]} == 54 ]] || {\n  echo 'BLOCKED: expected 53 historical migrations plus SC-009 migration 055' >&2; exit 2;";
+const newCount="[[ ${#migrations[@]} == 55 && ${#expected_migrations[@]} == 55 ]] || {\n  echo 'BLOCKED: expected 54 historical migrations plus SC-012 migration 056' >&2; exit 2;";
 assert.equal(original(runnerPath).split(oldReady).length,2);
 assert.equal(original(runnerPath).split(oldCount).length,2);
 assert.equal(read(runnerPath),original(runnerPath).replace(oldReady,tcpReady).replace(oldCount,newCount));
@@ -165,4 +173,4 @@ assert(setup.includes('raw diagnostic suppressed'));
 console.log(JSON.stringify({result:'STATIC PASS',base,m1:'PASS/DENY -> FAIL/ALLOW -> PASS/DENY assertions prepared',
   m2:'MEMBER vs USAGE and rolled-back QA-only NOINHERIT fixture',m3:'maximum 10 passwordless probes; only pre-reload success is retried',
   retainedR58NormalRows:13,frozenCDMutationGroups:22,m20:'INVALID',runtime:'NOT RUN',blocker1:'FIXED (static); runtime NOT RUN',
-  rebaseline:{migrations:'001-051 unchanged; +'+acl052+' +'+sc005+' +'+sc008+' +'+sc009,workflowBase,runnerDeltas:['loopback readiness','50->54 inventory']}},null,2));
+  rebaseline:{migrations:'001-051 unchanged; +'+acl052+' +'+sc005+' +'+sc008+' +'+sc009+' +'+sc012,workflowBase,runnerDeltas:['loopback readiness','50->55 inventory']}},null,2));
