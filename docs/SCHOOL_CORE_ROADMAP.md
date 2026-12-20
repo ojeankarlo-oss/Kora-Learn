@@ -14,8 +14,8 @@ Use these statuses: **CLOSED**, **AUDIT**, **GAP IDENTIFIED**, **IMPLEMENTATION*
 | SC-002 | Session, identity, and authority | CLOSED |
 | SC-003 | Cross-tenant academic integrity | CLOSED |
 | SC-004 | School configuration and teacher assignment | QA — technical integration done; automated homologation functional; manual pilot validation pending |
-| SC-005 | Academic period, school year, and history | GAP IDENTIFIED — product gap, to prioritise |
-| SC-006 | Classes, subjects, and academic offerings | NOT STARTED |
+| SC-005 | Academic period, school year, and history | IMPLEMENTATION — PR-PILOT-01 (migration 053), Draft PR awaiting independent audit |
+| SC-006 | Classes, subjects, and academic offerings | IMPLEMENTATION (partial) — official class creation `criar_turma` in PR-PILOT-01; subjects/offerings not started |
 | SC-007 | Students | NOT STARTED |
 | SC-008 | Guardians and family relationships | GAP IDENTIFIED — product gap, to prioritise |
 | SC-009 | Enrollment and academic relationships | NOT STARTED |
@@ -36,9 +36,13 @@ No slice below is CLOSED: each keeps its real acceptance criteria.
 - **SC-011** — historical failures were reproduced. Root causes: (1) legacy suite SEC-07 used a teacher with only the legacy link, so every teacher step was correctly denied; (2) product defect: a teacher could not create a question, because the client omitted `criado_por` and read the new row back in the same statement (`INSERT … RETURNING`), which the SELECT policy `teacher_question_scope` (046/048) cannot see. Fixed client-side in `src/lib/questoes.js` without any RLS/migration change; regression: `tests/school/sql/sc011_teacher_question_qa.sql` (40 checks) and `tests/school/sc011-questoes.test.mjs`. Remains open until the ephemeral homologation and the independent audit confirm it.
 - **SC-005, SC-008, SC-012** — product gaps to prioritise; not started in this sprint.
 
+## PR-PILOT-01 — SC-005 school year/periods + official class creation (2026-12-19)
+
+Scope authorised: SC-005 and class creation only (no SC-008, SC-012, teacher Agenda or deploy). Migration **053** (`053_kora_school_sc005_academic_year_classes.sql`) adds `anos_letivos` and `periodos_letivos` (regime per year: bimestral, trimestral, semestral or personalizado), a nullable tenant-aware `turmas.ano_letivo_id` (legacy classes stay NULL, no backfill) and the SECURITY INVOKER RPCs `criar_ano_letivo`, `criar_periodo_letivo`, `alterar_situacao_ano_letivo` and `criar_turma`. Class creation grants no teacher access: assignments stay exclusively with `create_teacher_assignment` (SC-004). After the Manus audit, P2 remediation added per-offering calendars (`anos_letivos.oferta`, e.g. regular + EJA simultaneously; no overlap inside one offering) and planning-only corrections (`corrigir_ano_letivo`, `corrigir_periodo_letivo`). Evidence and limitations: `docs/audits/PR-PILOT-01.md`. Not CLOSED until independent audit, ephemeral homologation and manual pilot validation.
+
 ## Pending: teacher Agenda (avisos_turma) — Issue #13 decision
 
-Since migration 042 dropped `avisos_professor` without a canonical replacement, no teacher can read or write `avisos_turma` (42501). Product decision (PR #14): the Agenda tab is **hidden for teachers** (`AGENDA_PROFESSOR_HABILITADA = false` in `src/ProfessorApp.jsx`). `AvisosTurma` and the `api.js` functions stay in place for reuse. No RLS was changed to work around it, and no migration 053 was created in that sprint. Student reading (`avisos_student_select`) is unaffected. Re-enabling requires a new numbered migration with a canonical teacher policy (tenant + active assignment for the class), negative School A × School B tests and independent audit, followed by flipping the flag.
+Since migration 042 dropped `avisos_professor` without a canonical replacement, no teacher can read or write `avisos_turma` (42501). Product decision (PR #14): the Agenda tab is **hidden for teachers** (`AGENDA_PROFESSOR_HABILITADA = false` in `src/ProfessorApp.jsx`). `AvisosTurma` and the `api.js` functions stay in place for reuse. No RLS was changed to work around it, and no migration 053 was created in that sprint (053 was later used by PR-PILOT-01 for SC-005; the Agenda needs the next free number). Student reading (`avisos_student_select`) is unaffected. Re-enabling requires a new numbered migration with a canonical teacher policy (tenant + active assignment for the class), negative School A × School B tests and independent audit, followed by flipping the flag.
 
 ## SC-014 homologation target
 
