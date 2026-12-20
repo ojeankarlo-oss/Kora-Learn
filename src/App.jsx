@@ -26,6 +26,9 @@ import RH from "./RH";
 import Cursos from "./Cursos";
 import VinculosProfessorTurma from "./VinculosProfessorTurma";
 import GestaoAnoLetivoTurmas from "./GestaoAnoLetivoTurmas";
+import GestaoMatriculas from "./GestaoMatriculas";
+import GestaoResponsaveis from "./GestaoResponsaveis";
+import ResponsavelApp from "./ResponsavelApp";
 import Chamada from "./Chamada";
 import FrequenciaAluno from "./FrequenciaAluno";
 import DocumentosAlunoModal from "./GestorDocumentos";
@@ -1213,6 +1216,9 @@ function GestorApp({ perfil, onLogout, toast, setTema }) {
           <button onClick={() => setActiveTab("turmas")} style={{ background: activeTab === "turmas" ? T.forest : "none", color: activeTab === "turmas" ? "#fff" : T.muted, border: activeTab === "turmas" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
             Ano letivo e turmas
           </button>
+          <button onClick={() => setActiveTab("responsaveis")} style={{ background: activeTab === "responsaveis" ? T.forest : "none", color: activeTab === "responsaveis" ? "#fff" : T.muted, border: activeTab === "responsaveis" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
+            Responsáveis
+          </button>
           <button onClick={() => setActiveTab("chamada")} style={{ background: activeTab === "chamada" ? T.forest : "none", color: activeTab === "chamada" ? "#fff" : T.muted, border: activeTab === "chamada" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
             Chamada
           </button>
@@ -1313,6 +1319,7 @@ function GestorApp({ perfil, onLogout, toast, setTema }) {
     )}
     {activeTab === "alunos" && (
       <>
+        <GestaoMatriculas T={T} toast={toast} onMatriculado={carregarMatriculas} />
         <div style={{ marginTop: 24, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <Eyebrow>Alunos matriculados</Eyebrow>
           <button onClick={carregarMatriculas} style={{ background: "none", border: "none", color: T.forest, fontSize: 12, fontWeight: 700, display: "flex", alignItems: "center", gap: 4 }}>
@@ -1679,6 +1686,9 @@ function GestorApp({ perfil, onLogout, toast, setTema }) {
     {activeTab === "turmas" && (
       <GestaoAnoLetivoTurmas toast={toast} T={T} />
     )}
+    {activeTab === "responsaveis" && (
+      <GestaoResponsaveis toast={toast} T={T} />
+    )}
     {activeTab === "provas" && T.modulos?.provas !== false && (
       <AvaliacoesGestor perfil={perfil} toast={toast} T={T} />
     )}
@@ -1898,7 +1908,9 @@ export default function App() {
               ? <ProfessorApp perfil={perfil} onLogout={logout} toast={toast} T={tema} />
               : perfil.perfil === "aluno"
                 ? <AlunoApp perfil={perfil} onLogout={logout} toast={toast} />
-                : <AcessoNegadoScreen perfil={perfil} onLogout={logout} />
+                : perfil.perfil === "responsavel"
+                  ? <ResponsavelApp perfil={perfil} onLogout={logout} toast={toast} />
+                  : <AcessoNegadoScreen perfil={perfil} onLogout={logout} />
         )}
 
         <Toast msg={toastMsg} />

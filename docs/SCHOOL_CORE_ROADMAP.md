@@ -16,9 +16,9 @@ Use these statuses: **CLOSED**, **AUDIT**, **GAP IDENTIFIED**, **IMPLEMENTATION*
 | SC-004 | School configuration and teacher assignment | QA — technical integration done; automated homologation functional; manual pilot validation pending |
 | SC-005 | Academic period, school year, and history | IMPLEMENTATION — PR-PILOT-01 (migration 053), Draft PR awaiting independent audit |
 | SC-006 | Classes, subjects, and academic offerings | IMPLEMENTATION (partial) — official class creation `criar_turma` in PR-PILOT-01; subjects/offerings not started |
-| SC-007 | Students | NOT STARTED |
+| SC-007 | Students | IMPLEMENTATION (partial) — student registration by management `cadastrar_estudante` in PKG-2 (migration 055), Draft PR |
 | SC-008 | Guardians and family relationships | GAP IDENTIFIED — product gap, to prioritise |
-| SC-009 | Enrollment and academic relationships | NOT STARTED |
+| SC-009 | Enrollment and academic relationships | IMPLEMENTATION — PKG-2 (migration 055): official enrollment, duplicates, capacity under lock; Draft PR awaiting independent audit |
 | SC-010 | Attendance | NOT STARTED |
 | SC-011 | Assessments, authorization, and secrecy | IMPLEMENTATION — historical failures under remediation (PILOT-READINESS-01) |
 | SC-012 | Grades and academic results | GAP IDENTIFIED — product gap, to prioritise |
