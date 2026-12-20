@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ChevronRight, ChevronLeft, FileText, Link2, Video, Book,
-  Bell, ClipboardList, FileQuestion, Plus, Trash2, RefreshCw, Loader2, AlertTriangle, LogOut, Inbox,
+  Bell, ClipboardList, FileQuestion, Plus, Trash2, RefreshCw, Loader2, AlertTriangle, LogOut, Inbox, GraduationCap,
 } from "lucide-react";
 import {
   minhasTurmasProfessor, materiaisDaTurma, publicarMaterial, removerMaterial,
@@ -9,6 +9,7 @@ import {
 } from "./lib/api";
 import Chamada from "./Chamada";
 import AvaliacoesProfessor from "./AvaliacoesProfessor";
+import { DiarioNotas } from "./NotasBoletim";
 
 const TIPOS_MATERIAL = [
   { value: "artigo", label: "Artigo" },
@@ -425,6 +426,7 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
     { id: "avisos", label: "Agenda", icon: Bell },
     { id: "chamada", label: "Chamada", icon: ClipboardList },
     { id: "avaliacoes", label: "Avaliações", icon: FileQuestion },
+    { id: "notas", label: "Notas", icon: GraduationCap },
   ].filter((a) => a.id !== "avisos" || AGENDA_PROFESSOR_HABILITADA);
 
   return (
@@ -499,6 +501,9 @@ export default function ProfessorApp({ perfil, onLogout, toast, T }) {
             )}
             {aba === "avaliacoes" && (
               <AvaliacoesProfessor perfil={perfil} turma={turmaSelecionada} T={T} toast={toast} />
+            )}
+            {aba === "notas" && (
+              <DiarioNotas key={turmaSelecionada.opcaoId} turma={turmaSelecionada} T={T} toast={toast} />
             )}
           </>
         )}

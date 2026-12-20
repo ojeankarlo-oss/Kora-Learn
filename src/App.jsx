@@ -27,6 +27,7 @@ import Cursos from "./Cursos";
 import VinculosProfessorTurma from "./VinculosProfessorTurma";
 import GestaoAnoLetivoTurmas from "./GestaoAnoLetivoTurmas";
 import GestaoMatriculas from "./GestaoMatriculas";
+import { BoletimDoAluno, GestaoNotasBoletins } from "./NotasBoletim";
 import GestaoResponsaveis from "./GestaoResponsaveis";
 import ResponsavelApp from "./ResponsavelApp";
 import Chamada from "./Chamada";
@@ -858,6 +859,12 @@ function AlunoApp({ perfil, onLogout, toast }) {
           <AvaliacoesAluno T={T} toast={toast} />
         )}
 
+        {tab === "boletim" && (
+          <div style={{ padding: "16px 16px 110px", maxWidth: 720, margin: "0 auto", background: "#fff" }}>
+            <BoletimDoAluno alunoId={perfil.id} T={T} />
+          </div>
+        )}
+
         {/* Bottom nav */}
       {curso && (
         <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 40, background: "#fff", borderTop: `1px solid ${T.line}`, display: "flex", justifyContent: "space-around", padding: "8px 8px calc(8px + env(safe-area-inset-bottom))" }}>
@@ -867,6 +874,7 @@ function AlunoApp({ perfil, onLogout, toast }) {
         ...(T.modulos?.documentos ? [{ id: "documentos", label: "Documentos", icon: FileText }] : []),
               ...(T.modulos?.financeiro ? [{ id: "financeiro", label: "Financeiro", icon: Wallet }] : []),
               ...(T.modulos?.provas !== false ? [{ id: "avaliacoes", label: "Provas", icon: ClipboardCheck }] : []),
+              { id: "boletim", label: "Boletim", icon: GraduationCap },
           ].map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
@@ -1215,6 +1223,9 @@ function GestorApp({ perfil, onLogout, toast, setTema }) {
           </button>
           <button onClick={() => setActiveTab("turmas")} style={{ background: activeTab === "turmas" ? T.forest : "none", color: activeTab === "turmas" ? "#fff" : T.muted, border: activeTab === "turmas" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
             Ano letivo e turmas
+          </button>
+          <button data-testid="aba-notas-boletins" onClick={() => setActiveTab("notas")} style={{ background: activeTab === "notas" ? T.forest : "none", color: activeTab === "notas" ? "#fff" : T.muted, border: activeTab === "notas" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
+            Notas e boletins
           </button>
           <button onClick={() => setActiveTab("responsaveis")} style={{ background: activeTab === "responsaveis" ? T.forest : "none", color: activeTab === "responsaveis" ? "#fff" : T.muted, border: activeTab === "responsaveis" ? "none" : "1px solid " + T.line, borderRadius: 999, padding: "6px 14px", fontSize: 12, fontWeight: 700 }}>
             Responsáveis
@@ -1685,6 +1696,9 @@ function GestorApp({ perfil, onLogout, toast, setTema }) {
     )}
     {activeTab === "turmas" && (
       <GestaoAnoLetivoTurmas toast={toast} T={T} />
+    )}
+    {activeTab === "notas" && (
+      <GestaoNotasBoletins toast={toast} T={T} />
     )}
     {activeTab === "responsaveis" && (
       <GestaoResponsaveis toast={toast} T={T} />
