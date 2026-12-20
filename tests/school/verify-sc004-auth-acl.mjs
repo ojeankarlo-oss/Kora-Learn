@@ -38,17 +38,20 @@ const migration='051_kora_school_sc004_trigger_execute_acl.sql';
 const acl052='052_kora_platform_least_privilege_table_acl.sql';
 // 054 (SC-008 responsáveis, PKG-1) is appended after 053.
 const sc008='054_kora_school_sc008_guardians.sql';
-const latest=sc008;
+// 055 (SC-009 matrículas, PKG-2) is appended after 054.
+const sc009='055_kora_school_sc009_enrollment.sql';
+const latest=sc009;
 const inventory=read('tests/school/sc004-r58-migrations.txt').trim().split('\n');
 const actual=fs.readdirSync('supabase/migrations').filter(n=>/^\d{3}_.*\.sql$/.test(n)).sort();
 assert.deepEqual(inventory,actual);
-assert.equal(inventory.length,53);
-assert.deepEqual(inventory.map(n=>Number(n.slice(0,3))),Array.from({length:54},(_,i)=>i+1).filter(n=>n!==41));
-assert.equal(inventory.at(-4),migration);
-assert.equal(inventory.at(-3),acl052);
-assert.equal(inventory.at(-2),'053_kora_school_sc005_academic_year_classes.sql');
+assert.equal(inventory.length,54);
+assert.deepEqual(inventory.map(n=>Number(n.slice(0,3))),Array.from({length:55},(_,i)=>i+1).filter(n=>n!==41));
+assert.equal(inventory.at(-5),migration);
+assert.equal(inventory.at(-4),acl052);
+assert.equal(inventory.at(-3),'053_kora_school_sc005_academic_year_classes.sql');
+assert.equal(inventory.at(-2),sc008);
 assert.equal(inventory.at(-1),latest);
-assert.equal(latest,sc008);
+assert.equal(latest,sc009);
 const historical=execFileSync('git',['ls-tree','-r','--name-only',frozen,'supabase/migrations'],{encoding:'utf8'}).trim().split('\n');
 assert.equal(historical.length,49);
 for(const p of historical)assert.equal(read(p),original(p),'historical migration changed: '+p);
@@ -63,7 +66,7 @@ for(const marker of ['aclexplode','pg_has_role','has_table_privilege','has_schem
   "failure_state='42501' AND failure_message='permission denied for function public.'||function_name",'R58-ACL-INSTALLED-TRIGGERS',
   'R58-ACL-LEGITIMATE-LIFECYCLE','R58-ACL-CROSS-TENANT-INTEGRITY',
   "failure_state='23514'",'professor fora do tenant da atribuicao',"result<>'PASS'",'<>13'])assert(regression.includes(marker),marker);
-assert(runner.includes('${#migrations[@]} == 53 && ${#expected_migrations[@]} == 53'));
+assert(runner.includes('${#migrations[@]} == 54 && ${#expected_migrations[@]} == 54'));
 assert(runner.includes('${migrations[$i]##*/} == "${expected_migrations[$i]}"'));
 console.log(JSON.stringify({result:'STATIC PASS',patches:['A','B'],frozenExpectationsUnchanged:true,
   scramPrecedenceAndNegativeProbesPrepared:true,historicalMigrationsUnchanged:historical.length,
