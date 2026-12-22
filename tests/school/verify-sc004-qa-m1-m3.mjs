@@ -26,11 +26,12 @@ assert.equal(git('diff','--name-status',base,'--','supabase/migrations').trim(),
   'A\tsupabase/migrations/'+acl052+'\nA\tsupabase/migrations/'+sc005+'\nA\tsupabase/migrations/'+sc008+'\nA\tsupabase/migrations/'+sc009+'\nA\tsupabase/migrations/'+sc012);
 const inventoryPath='tests/school/sc004-r58-migrations.txt';
 assert.equal(read(inventoryPath),original(inventoryPath)+acl052+'\n'+sc005+'\n'+sc008+'\n'+sc009+'\n'+sc012+'\n');
-// Workflows are frozen at the independently audited PR #10 HEAD; only the two
-// reviewed 052 steps may be added, and nothing else may change.
+// Relative to PR #10, only the backup addition and the two reviewed
+// Payments steps checked below are allowed.
 const workflowBase='95c3d8f932a72131a6ad52f4f08e5d229a708a7b';
 const wfPath='.github/workflows/kora-payments-ci.yml';
-assert.equal(git('diff','--name-only',workflowBase,'--','.github/workflows').trim(),wfPath);
+assert.equal(git('diff','--no-renames','--name-status',workflowBase,'--','.github/workflows').trim(),
+  'A\t.github/workflows/backup-r2.yml\nM\t'+wfPath, 'unexpected workflow delta');
 const cutStep=(src,name)=>{
   const start=src.indexOf('      - name: '+name+'\n');
   assert(start>=0 && src.indexOf('      - name: '+name+'\n',start+1)<0,'workflow step '+name);

@@ -1,0 +1,42 @@
+name: Backup R2
+on:
+  pull_request:
+    branches: [main]
+    paths: ['scripts/backup/**', '.github/workflows/backup-r2.yml']
+  push:
+    branches: [main]
+    paths: ['scripts/backup/**', '.github/workflows/backup-r2.yml']
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Executar backup de homologação
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: scripts/backup/run.sh test
+  backup:
+    needs: synthetic
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm && vars.BACKUP_ENABLED == 'true'
+    environment: backup-homologation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: scripts/backup/run.sh backup
+        env:
+          BACKUP_ENABLED: "true"
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
