@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+bin=$(mktemp -d)
+trap 'rm -rf -- "$bin"' EXIT
+chmod 755 "$bin"
+curl -fsSL --retry 3 https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-linux-amd64.tar.gz -o "$bin/a"
+curl -fsSL --retry 3 https://downloads.rclone.org/v1.73.0/rclone-v1.73.0-linux-amd64.zip -o "$bin/r"
+echo "bdc69c09cbdd6cf8b1f333d372a1f58247b3a33146406333e30c0f26e8f51377  $bin/a" | sha256sum -c -
+echo "2a69bf23b6e937b03f4b6f71e97154543d81610b2e5d209e9a2b96b1f9c2d803  $bin/r" | sha256sum -c -
+tar -xzf "$bin/a" -C "$bin" --strip-components=1 age/age age/age-keygen
+unzip -p "$bin/r" '*/rclone' > "$bin/rclone"
+chmod 755 "$bin"/{age,age-keygen,rclone}
+opts=(--network none)
+case ${1:-} in
+  test) ;;
+  backup)
+    [[ ${BACKUP_ENABLED:-} == true ]] || exit 2
+    opts=(-e BACKUP_DATABASE_URL -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -e BACKUP_AGE_RECIPIENT) ;;
+  restore)
+    opts+=(-v "${2:?absolute input directory}:/input:ro") ;;
+  *) exit 2 ;;
+esac
+docker run --rm --user postgres --cap-drop ALL --security-opt no-new-privileges \
+  "${opts[@]}" -v "$bin:/tools:ro" -v "$PWD:/scripts:ro" \
+  --entrypoint bash postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8 \
+  /scripts/inside.sh "$1"
