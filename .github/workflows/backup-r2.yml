@@ -1,7 +1,10 @@
 name: Backup R2
 on:
+  pull_request:
+    branches: [main]
+    paths: ['scripts/backup/**', '.github/workflows/backup-r2.yml']
   push:
-    branches: [infra/backup-r2-01]
+    branches: [main]
     paths: ['scripts/backup/**', '.github/workflows/backup-r2.yml']
   workflow_dispatch:
     inputs:
