@@ -31,7 +31,13 @@ restore() {
   (cd "$1" && sha256sum backup.age | cmp - backup.sha256) || return 4
   age -d -i "$1/identity" -o restored.sql "$1/backup.age" || return 5
   cluster target
-  psql -Xq -v ON_ERROR_STOP=1 -1 -f restored.sql >/dev/null 2>&1
+  # pg_dump --schema=public includes CREATE SCHEMA public.
+  psql -Xq -v ON_ERROR_STOP=1 -c "DROP SCHEMA public"
+  if [[ $1 == mock ]]; then
+    psql -Xq -v ON_ERROR_STOP=1 -1 -f restored.sql >/dev/null
+  else
+    psql -Xq -v ON_ERROR_STOP=1 -1 -f restored.sql >/dev/null 2>&1
+  fi
 }
 case "$1" in
   backup)
