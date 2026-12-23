@@ -16,7 +16,7 @@ Exclui ownership, grants, papéis globais, outros schemas (inclusive auth e stor
 
 ## Ensaio e recuperação
 
-Linux x86_64 com Docker, Bash, curl, tar, unzip e coreutils. O launcher verifica os binários age e rclone por SHA-256 e fixa PostgreSQL por digest. Ferramentas básicas seguem a imagem do runner. Execute scripts/backup/run.sh test sem secrets. O download requer rede, o contêiner de teste não tem rede externa.
+Linux x86_64 com Docker, Bash, curl, OpenSSL, tar, unzip e coreutils. Para teste e backup, run.sh baixa a CA por HTTPS, verifica SHA-256, validade e autoassinatura antes de montar /tools somente para leitura. Em rota??o, revisar a nova raiz oficial e atualizar o hash por PR. O launcher verifica os binários age e rclone por SHA-256 e fixa PostgreSQL por digest. Ferramentas básicas seguem a imagem do runner. Execute scripts/backup/run.sh test sem secrets. O download requer rede, o contêiner de teste não tem rede externa.
 
 Para validar uma cópia autorizada em máquina descartável isolada, recuperar os dois arquivos de um mesmo prefixo e verificar a procedência. Disponibilizar temporariamente a identidade privada como identity ao lado deles em diretório protegido legível pelo usuário postgres do contêiner. Não incluir outros arquivos. Executar scripts/backup/run.sh restore /caminho/absoluto no ambiente descartável. O diretório entra somente para leitura. O script compara o manifesto, decifra, cria cluster local novo sem TCP, remove o schema public vazio desse cluster e importa em transação única. Qualquer erro exige investigação. O contêiner é destruído ao sair. Descartar a máquina e a cópia temporária da identidade. Esse ensaio valida importação e não promove dados para ambientes persistentes.
 

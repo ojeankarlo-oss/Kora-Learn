@@ -22,6 +22,14 @@ case ${1:-} in
     opts+=(-v "${2:?absolute input directory}:/input:ro") ;;
   *) exit 2 ;;
 esac
+if [[ $1 != restore ]]; then
+  ca="$bin/supabase-root.crt"
+  curl --proto '=https' -fsS --retry 3 \
+    https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt -o "$ca"
+  echo "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  $ca" | sha256sum -c -
+  openssl verify -check_ss_sig -CAfile "$ca" "$ca"
+  chmod 444 "$ca"
+fi
 docker run --rm --user postgres --cap-drop ALL --security-opt no-new-privileges \
   "${opts[@]}" -v "$bin:/tools:ro" -v "$PWD:/scripts:ro" \
   --entrypoint bash postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8 \

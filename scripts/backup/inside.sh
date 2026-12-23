@@ -39,9 +39,17 @@ restore() {
     psql -Xq -v ON_ERROR_STOP=1 -1 -f restored.sql >/dev/null 2>&1
   fi
 }
+# Reject extra libpq parameters that could override the pinned root or hostname.
+valid_tls_uri() {
+  [[ $1 =~ ^postgresql://[^@/?]+@aws-0-sa-east-1[.]pooler[.]supabase[.]com:5432/postgres[?]sslmode=verify-full$ ]]
+}
+if [[ $1 == backup || $1 == test ]]; then
+  export PGSSLROOTCERT=/tools/supabase-root.crt
+  [[ -r $PGSSLROOTCERT && -s $PGSSLROOTCERT ]] || exit 2
+fi
 case "$1" in
   backup)
-    [[ $BACKUP_DATABASE_URL == postgresql://*'?'sslmode=verify-full ]] || exit 2
+    valid_tls_uri "$BACKUP_DATABASE_URL" || exit 2
     [[ $BACKUP_AGE_RECIPIENT == age1* ]] || exit 2
     export RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare
     export RCLONE_CONFIG_R2_ENDPOINT=https://6d768952d6395646a4d45cc100632028.r2.cloudflarestorage.com
@@ -49,12 +57,18 @@ case "$1" in
     export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
     export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
     [[ -n $R2_ACCESS_KEY_ID && -n $R2_SECRET_ACCESS_KEY ]]
-    PGSSLROOTCERT=system dump
+    dump
     unset BACKUP_DATABASE_URL
     transfer "r2:kora-learn-backups/homologation/postgres/$(date -u +%Y%m%dT%H%M%SZ)-$(cat /proc/sys/kernel/random/uuid)"
     echo 'Upload and readback OK' ;;
   restore) restore /input; echo 'Disposable restore OK' ;;
   test)
+    uri='postgresql://synthetic@aws-0-sa-east-1.pooler.supabase.com:5432/postgres'
+    valid_tls_uri "$uri?sslmode=verify-full"
+    for bad in "$uri?sslmode=require" "$uri?sslrootcert=system&sslmode=verify-full" "$uri?sslmode=verify-full&host=other" "postgresql://synthetic@other:5432/postgres?sslmode=verify-full"; do
+      if valid_tls_uri "$bad"; then exit 1; fi
+    done
+    echo 'Pinned CA readable and strict TLS URI checks OK'
     cluster source
     age-keygen -o identity 2>/dev/null
     BACKUP_AGE_RECIPIENT=$(age-keygen -y identity)
