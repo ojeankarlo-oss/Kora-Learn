@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set +x
 umask 077
 export PATH="/tools:$PATH"
 work=$(mktemp -d)
@@ -56,7 +57,8 @@ case "$1" in
     export RCLONE_CONFIG_R2_REGION=auto RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
     export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
     export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-    [[ -n $R2_ACCESS_KEY_ID && -n $R2_SECRET_ACCESS_KEY ]]
+    R2_ACCESS_KEY_ID="$RCLONE_CONFIG_R2_ACCESS_KEY_ID" \
+      R2_SECRET_ACCESS_KEY="$RCLONE_CONFIG_R2_SECRET_ACCESS_KEY" bash /scripts/r2-format.sh
     dump
     unset BACKUP_DATABASE_URL
     transfer "r2:kora-learn-backups/homologation/postgres/$(date -u +%Y%m%dT%H%M%SZ)-$(cat /proc/sys/kernel/random/uuid)"
@@ -69,6 +71,23 @@ case "$1" in
       if valid_tls_uri "$bad"; then exit 1; fi
     done
     echo 'Pinned CA readable and strict TLS URI checks OK'
+    # Synthetic credentials only. Verify diagnostics never echo the input.
+    export R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+    printf -v R2_ACCESS_KEY_ID '%032d' 1
+    printf -v R2_SECRET_ACCESS_KEY '%064d' 2
+    bash /scripts/r2-format.sh
+    reject() {
+      local output
+      if output=$(bash /scripts/r2-format.sh 2>&1); then exit 1; fi
+      [[ $output == "$1" ]] || exit 1
+    }
+    R2_ACCESS_KEY_ID='' reject 'R2_ACCESS_KEY_ID: missing'
+    R2_ACCESS_KEY_ID=abc reject 'R2_ACCESS_KEY_ID: invalid length'
+    R2_ACCESS_KEY_ID="${R2_ACCESS_KEY_ID:1}"$'\n' reject 'R2_ACCESS_KEY_ID: invalid characters'
+    R2_SECRET_ACCESS_KEY="${R2_SECRET_ACCESS_KEY:1} " reject 'R2_SECRET_ACCESS_KEY: invalid characters'
+    R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"$'\r\n' reject $'R2_SECRET_ACCESS_KEY: invalid length\nR2_SECRET_ACCESS_KEY: invalid characters'
+    unset R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY
+    echo 'R2 format and redaction checks OK'
     cluster source
     age-keygen -o identity 2>/dev/null
     BACKUP_AGE_RECIPIENT=$(age-keygen -y identity)

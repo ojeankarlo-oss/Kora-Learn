@@ -1,7 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
+set +x
 umask 077
 cd "$(dirname "$0")"
+if [[ ${1:-} == backup || ${1:-} == check-r2 ]]; then
+  bash ./r2-format.sh
+  if [[ $1 == check-r2 ]]; then
+    docker run --rm --network none --user postgres --cap-drop ALL --security-opt no-new-privileges \
+      -e R2_ACCESS_KEY_ID -e R2_SECRET_ACCESS_KEY -v "$PWD:/scripts:ro" \
+      --entrypoint bash postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8 \
+      /scripts/r2-format.sh
+    echo 'R2 credential format OK on runner and in Docker'
+    exit 0
+  fi
+fi
 bin=$(mktemp -d)
 trap 'rm -rf -- "$bin"' EXIT
 chmod 755 "$bin"
