@@ -41,8 +41,24 @@ if [[ $1 != restore ]]; then
   echo "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  $ca" | sha256sum -c -
   openssl verify -check_ss_sig -CAfile "$ca" "$ca"
   chmod 444 "$ca"
+  # The pinned postgres image purges ca-certificates, so Go (rclone) finds no
+  # system roots there. Hand rclone only the runner's Ubuntu-maintained bundle
+  # (package ca-certificates), read-only; nothing is downloaded.
+  roots="$bin/public-roots.pem"
+  install -m 444 /etc/ssl/certs/ca-certificates.crt "$roots"
+  grep -q -- '-----BEGIN CERTIFICATE-----' "$roots"
 fi
 docker run --rm --user postgres --cap-drop ALL --security-opt no-new-privileges \
   "${opts[@]}" -v "$bin:/tools:ro" -v "$PWD:/scripts:ro" \
   --entrypoint bash postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8 \
   /scripts/inside.sh "$1"
+if [[ $1 == test ]]; then
+  # Credential-free TLS probe of the R2 endpoint (anonymous ListBuckets, no
+  # bucket name, no keys). Proves the cause (no roots in the image) and the fix.
+  for mode in image-only pinned; do
+    docker run --rm --user postgres --cap-drop ALL --security-opt no-new-privileges \
+      -v "$bin:/tools:ro" -v "$PWD:/scripts:ro" \
+      --entrypoint bash postgres:17-bookworm@sha256:b05ed042e6779f57c6a9b67eb475035c254a7ac8b6dfb1280491aa5bd83da3b8 \
+      /scripts/inside.sh tls-probe "$mode"
+  done
+fi
