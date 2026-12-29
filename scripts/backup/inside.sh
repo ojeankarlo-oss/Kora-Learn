@@ -44,17 +44,23 @@ restore() {
 valid_tls_uri() {
   [[ $1 =~ ^postgresql://[^@/?]+@aws-0-sa-east-1[.]pooler[.]supabase[.]com:5432/postgres[?]sslmode=verify-full$ ]]
 }
+r2_remote() {
+  export RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare
+  export RCLONE_CONFIG_R2_ENDPOINT=https://6d768952d6395646a4d45cc100632028.r2.cloudflarestorage.com
+  export RCLONE_CONFIG_R2_REGION=auto RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
+}
 if [[ $1 == backup || $1 == test ]]; then
   export PGSSLROOTCERT=/tools/supabase-root.crt
   [[ -r $PGSSLROOTCERT && -s $PGSSLROOTCERT ]] || exit 2
+  # rclone only (--ca-cert); libpq keeps the pinned Supabase root above.
+  export RCLONE_CA_CERT=/tools/public-roots.pem
+  [[ -r $RCLONE_CA_CERT && -s $RCLONE_CA_CERT ]] || exit 2
 fi
 case "$1" in
   backup)
     valid_tls_uri "$BACKUP_DATABASE_URL" || exit 2
     [[ $BACKUP_AGE_RECIPIENT == age1* ]] || exit 2
-    export RCLONE_CONFIG_R2_TYPE=s3 RCLONE_CONFIG_R2_PROVIDER=Cloudflare
-    export RCLONE_CONFIG_R2_ENDPOINT=https://6d768952d6395646a4d45cc100632028.r2.cloudflarestorage.com
-    export RCLONE_CONFIG_R2_REGION=auto RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true
+    r2_remote
     export RCLONE_CONFIG_R2_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
     export RCLONE_CONFIG_R2_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
     R2_ACCESS_KEY_ID="$RCLONE_CONFIG_R2_ACCESS_KEY_ID" \
@@ -111,5 +117,32 @@ case "$1" in
     restore mock
     [[ $(psql -XAtc "SELECT string_agg(tenant || value, ',' ORDER BY tenant) FROM sample") == 1one,2two ]]
     echo 'Disposable restore and two synthetic rows OK' ;;
+  tls-probe)
+    # No secrets in this mode; the container env has none of them.
+    [[ -z ${SSL_CERT_FILE:-}${SSL_CERT_DIR:-}${R2_ACCESS_KEY_ID:-}${R2_SECRET_ACCESS_KEY:-} ]] || exit 2
+    [[ ! -e /etc/ssl/certs/ca-certificates.crt ]] || exit 1
+    echo 'Image has no system CA bundle'
+    r2_remote
+    export RCLONE_CONFIG_R2_ENV_AUTH=false
+    case ${2:-} in
+      image-only) ;;
+      pinned)
+        export RCLONE_CA_CERT=/tools/public-roots.pem
+        [[ -r $RCLONE_CA_CERT && -s $RCLONE_CA_CERT ]] || exit 2 ;;
+      *) exit 2 ;;
+    esac
+    rc=0
+    out=$(rclone lsd r2: --retries 1 --low-level-retries 1 --contimeout 15s --timeout 30s 2>&1) || rc=$?
+    # Anonymous access must still be refused by R2.
+    (( rc != 0 )) || exit 1
+    if [[ $2 == image-only ]]; then
+      grep -q 'x509: certificate signed by unknown authority' <<<"$out" || { echo "$out" >&2; exit 1; }
+      echo 'Without roots: x509 unknown authority reproduced'
+    else
+      if grep -q 'x509' <<<"$out" || ! grep -Eq 'StatusCode: 4[0-9][0-9]|status code: 4[0-9][0-9]|AccessDenied|Unauthorized|SignatureDoesNotMatch' <<<"$out"; then
+        echo "$out" >&2; exit 1
+      fi
+      echo 'With runner roots: certificate verified, anonymous request refused by R2'
+    fi ;;
   *) exit 2 ;;
 esac
