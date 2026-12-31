@@ -1,5 +1,4 @@
-import React, { useMemo, useState } from "react";
-import { Eye, EyeOff } from "lucide-react";
+import React, { useState } from "react";
 import { primeiroAcesso } from "./lib/api";
 import { convitePendente, limparConvitePendente, mensagemPrimeiroAcesso } from "./lib/vinculos";
 import ControleAcessibilidade from "./AcessibilidadeControle";
@@ -28,56 +27,20 @@ function LogoKora({ light = false, size = 32, T }) {
   );
 }
 
-function PasswordField({ label, value, onChange, placeholder, autoComplete = "new-password", T }) {
-  const [show, setShow] = useState(false);
-
-  return (
-    <div style={{ marginBottom: 12 }}>
-      <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: T.muted, marginBottom: 4 }}>{label}</label>
-      <div style={{ position: "relative" }}>
-        <input
-          type={show ? "text" : "password"}
-          value={value}
-          onChange={onChange}
-          placeholder={placeholder}
-          autoComplete={autoComplete}
-          style={{ width: "100%", boxSizing: "border-box", padding: "10px 42px 10px 12px", borderRadius: 10, border: `1.5px solid ${T.line}`, fontSize: 14 }}
-        />
-        <button
-          type="button"
-          aria-label={show ? "Ocultar senha" : "Mostrar senha"}
-          onClick={() => setShow((prev) => !prev)}
-          style={{ position: "absolute", top: "50%", right: 8, transform: "translateY(-50%)", background: "transparent", border: "none", color: T.muted, display: "flex", alignItems: "center", justifyContent: "center", padding: 4 }}
-        >
-          {show ? <EyeOff size={18} /> : <Eye size={18} />}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 const INFO_ESTADO = {
-  confirmacao_enviada: "Senha definida. Falta confirmar seu e-mail: mantenha esta página aberta, abra neste mesmo navegador a mensagem que enviamos e depois entre com sua senha. O acesso só fica ativo após esse passo.",
-  confirmacao_pendente: "Senha definida, mas não conseguimos enviar o e-mail de confirmação. Aguarde um minuto e envie este formulário de novo.",
-  conta_existente: "Já existe uma conta com este e-mail. Se ainda não confirmou, abra a mensagem de confirmação; se ela não chegou, aguarde um minuto e envie este formulário de novo. Depois volte ao login e entre com sua senha para concluir.",
+  confirmacao_enviada: "Enviamos um e-mail para você. Mantenha esta página aberta, abra a mensagem neste mesmo navegador e crie sua senha pelo link. Se pedir de novo, vale só o e-mail mais recente.",
+  confirmacao_pendente: "Não conseguimos enviar o e-mail agora. Aguarde alguns minutos e tente de novo.",
+  conta_existente: "Este e-mail já foi confirmado. Volte ao login e entre com sua senha para concluir. Se ainda não criou uma senha, use a recuperação de senha.",
 };
 
 export default function PrimeiroAcesso() {
   const [email, setEmail] = useState("");
-  const [senha, setSenha] = useState("");
-  const [confirmarSenha, setConfirmarSenha] = useState("");
   const [erro, setErro] = useState("");
   const [info, setInfo] = useState("");
   const [loading, setLoading] = useState(false);
   const [prefFonte, setPrefFonte] = useState("normal");
   const [altoContraste, setAltoContraste] = useState(false);
   const T = aplicarAcessibilidade(T_BASE, { prefFonte, altoContraste });
-
-  const senhaValida = useMemo(() => senha.length >= 8, [senha]);
-  const reqTamanho = senha.length >= 8;
-  const reqIguais = confirmarSenha.length > 0 && senha === confirmarSenha;
-  const senhasDivergem = confirmarSenha.length > 0 && senha !== confirmarSenha;
-  const requisitosOk = reqTamanho && reqIguais;
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -88,15 +51,6 @@ export default function PrimeiroAcesso() {
       setErro("Informe seu e-mail.");
       return;
     }
-    if (!senhaValida) {
-      setErro("A senha deve ter pelo menos 8 caracteres.");
-      return;
-    }
-    if (senha !== confirmarSenha) {
-      setErro("As senhas não conferem.");
-      return;
-    }
-
     setLoading(true);
     try {
       // Convite capturado do fragmento por main.jsx (sessionStorage). O ?convite= na
@@ -107,7 +61,7 @@ export default function PrimeiroAcesso() {
         return;
       }
       // O convite continua guardado: só é usado no login, com o e-mail confirmado.
-      const estado = await primeiroAcesso(email.trim(), senha, convite);
+      const estado = await primeiroAcesso(email.trim(), convite);
       setInfo(INFO_ESTADO[estado] ?? INFO_ESTADO.confirmacao_pendente);
     } catch (e) {
       // Só texto da lista fechada; nunca ecoa URL, token ou detalhe.
@@ -126,52 +80,18 @@ export default function PrimeiroAcesso() {
         <div style={{ textAlign: "center", marginBottom: 18 }}>
           <LogoKora light={false} size={30} T={T} />
           <div style={{ fontSize: 13, color: T.muted, marginTop: 8, lineHeight: 1.5 }}>
-            Se a escola já fez sua matrícula, use o mesmo e-mail informado na inscrição.
+            Informe o e-mail do seu cadastro na escola. Enviaremos um link para você criar sua senha.
           </div>
         </div>
         <form onSubmit={handleSubmit}>
           <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: T.muted, marginBottom: 4 }}>E-mail</label>
           <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="seu@email.com" style={{ width: "100%", boxSizing: "border-box", padding: "10px 12px", borderRadius: 10, border: `1.5px solid ${T.line}`, fontSize: 14, marginBottom: 12 }} />
 
-          <PasswordField
-            label="Senha"
-            value={senha}
-            onChange={(e) => setSenha(e.target.value)}
-            placeholder="Mínimo 8 caracteres"
-            autoComplete="new-password"
-            T={T}
-          />
-
-          <PasswordField
-            label="Confirmar senha"
-            value={confirmarSenha}
-            onChange={(e) => setConfirmarSenha(e.target.value)}
-            placeholder="Repita a senha"
-            autoComplete="new-password"
-            T={T}
-          />
-
-          <div style={{ margin: "4px 0 12px", display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: reqTamanho ? "#2E7D32" : T.muted }}>
-              <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 18, height: 18, borderRadius: "50%", border: reqTamanho ? "none" : "1.5px solid #C9CFCC", background: reqTamanho ? "#2E7D32" : "transparent", color: "#fff", fontSize: 11, fontWeight: 700 }}>{reqTamanho ? "✓" : ""}</span>
-              Pelo menos 8 caracteres
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: reqIguais ? "#2E7D32" : T.muted }}>
-              <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 18, height: 18, borderRadius: "50%", border: reqIguais ? "none" : "1.5px solid #C9CFCC", background: reqIguais ? "#2E7D32" : "transparent", color: "#fff", fontSize: 11, fontWeight: 700 }}>{reqIguais ? "✓" : ""}</span>
-              As senhas são idênticas
-            </div>
-            {senhasDivergem && (
-              <div style={{ fontSize: 13, color: "#B93B2D", fontWeight: 500 }}>
-                As senhas não coincidem
-              </div>
-            )}
-          </div>
-
           {erro && <div style={{ marginBottom: 10, padding: "8px 10px", borderRadius: 8, background: "#FCECEA", color: "#B93B2D", fontSize: 13 }}>{erro}</div>}
           {info && <div style={{ marginBottom: 10, padding: "8px 10px", borderRadius: 8, background: "#EAF6F0", color: T.forest, fontSize: 13 }}>{info}</div>}
 
-          <button type="submit" disabled={loading || !requisitosOk} style={{ width: "100%", padding: "12px 14px", borderRadius: 12, border: "none", background: loading || !requisitosOk ? T.muted : T.forest, color: "#fff", fontWeight: 700, fontSize: 14, cursor: loading || !requisitosOk ? "not-allowed" : "pointer" }}>
-            {loading ? "Criando conta..." : "Criar senha"}
+          <button type="submit" disabled={loading} style={{ width: "100%", padding: "12px 14px", borderRadius: 12, border: "none", background: loading ? T.muted : T.forest, color: "#fff", fontWeight: 700, fontSize: 14, cursor: loading ? "not-allowed" : "pointer" }}>
+            {loading ? "Enviando..." : "Receber e-mail de ativação"}
           </button>
         </form>
         <button onClick={() => { window.location.hash = "#/"; }} style={{ width: "100%", marginTop: 10, background: "transparent", border: "none", color: T.forest, fontWeight: 600, fontSize: 13 }}>

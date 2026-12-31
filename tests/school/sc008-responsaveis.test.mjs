@@ -241,7 +241,7 @@ test("mensagemPrimeiroAcesso: só lista fechada; qualquer outra vira texto gené
 // RH — primeiro acesso do professor por convite, com cadastro público desligado.
 // ---------------------------------------------------------------------------
 const lerFonte = (p) => fs.readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
-function cenario({ convite = {}, usuario = {}, criacao = "criada", enviado = true } = {}) {
+function cenario({ convite = {}, usuario = {}, identidade = "preparada", enviado = true } = {}) {
   const chamadas = [];
   return {
     chamadas,
@@ -250,19 +250,25 @@ function cenario({ convite = {}, usuario = {}, criacao = "criada", enviado = tru
       hash: async (t) => `h:${t}`,
       buscarConvite: async (h) => (h === `h:${TOKEN}` && convite ? { usuario_id: "u1", tenant_id: "A", expires_at: new Date(2000).toISOString(), consumed_at: null, ...convite } : null),
       buscarUsuario: async () => (usuario ? { tenant_id: "A", email: "Prof@escola.invalid", perfil: "professor", ativo: true, auth_user_id: null, ...usuario } : null),
-      criarIdentidade: async (email) => { chamadas.push(["criar", email]); return criacao; },
-      enviarConfirmacao: async (email) => { chamadas.push(["confirmar", email]); return enviado; },
+      prepararIdentidade: async (...args) => { chamadas.push(["preparar", ...args]); return identidade; },
+      enviarConvite: async (...args) => { chamadas.push(["enviar", ...args]); return enviado; },
     },
   };
 }
 const pedido = { email: " prof@ESCOLA.invalid ", senha: "senha-sintetica", convite: TOKEN };
 
-test("ativar-convite: convite válido cria a identidade e pede confirmação de e-mail", async () => {
+test("ativar-convite: ignora senha de quem pede, protege a identidade e só depois envia o e-mail", async () => {
   const c = cenario();
   assert.deepEqual(await ativarConvite(pedido, c.deps), { status: 200, corpo: { estado: "confirmacao_enviada" } });
-  assert.deepEqual(c.chamadas, [["criar", "prof@escola.invalid"], ["confirmar", "prof@escola.invalid"]]);
+  assert.deepEqual(c.chamadas, [["preparar", "prof@escola.invalid"], ["enviar", "prof@escola.invalid"]]);
   assert.equal((await ativarConvite(pedido, cenario({ enviado: false }).deps)).corpo.estado, "confirmacao_pendente");
-  assert.equal((await ativarConvite(pedido, cenario({ criacao: "existente" }).deps)).corpo.estado, "conta_existente");
+  const confirmada = cenario({ identidade: "confirmada" });
+  assert.equal((await ativarConvite(pedido, confirmada.deps)).corpo.estado, "conta_existente");
+  assert.deepEqual(confirmada.chamadas, [["preparar", "prof@escola.invalid"]], "conta confirmada: nenhum envio");
+  const falha = cenario();
+  falha.deps.prepararIdentidade = async () => { throw new Error("proteger_identidade"); };
+  await assert.rejects(ativarConvite(pedido, falha.deps));
+  assert.deepEqual(falha.chamadas, [], "sem proteger a identidade, nada é enviado");
 });
 
 test("ativar-convite: qualquer recusa acontece ANTES de criar identidade", async () => {
@@ -278,8 +284,6 @@ test("ativar-convite: qualquer recusa acontece ANTES de criar identidade", async
     [pedido, { usuario: { auth_user_id: "x" } }, "convite invalido"],
     [pedido, { usuario: { perfil: "super_admin" } }, "convite invalido"],
     [{ ...pedido, email: "outro@escola.invalid" }, {}, "cadastro ausente ou ambiguo"],
-    [{ ...pedido, senha: "curta" }, {}, "senha recusada"],
-    [{ ...pedido, senha: "é".repeat(37) }, {}, "senha recusada"],
     [null, {}, "convite invalido"],
   ];
   for (const [entrada, opcoes, erro] of casos) {
@@ -293,7 +297,8 @@ test("ativar-convite: qualquer recusa acontece ANTES de criar identidade", async
 
 test("Edge Function: identidade nasce sem confirmação e nenhuma tabela é escrita", () => {
   const fn = lerFonte("supabase/functions/ativar-convite/index.ts");
-  assert.ok(fn.includes("email_confirm: false") && !fn.includes("email_confirm: true"));
+  assert.ok(!fn.includes("email_confirm") && !fn.includes("createUser") && fn.includes("inviteUserByEmail(email)"));
+  assert.ok(fn.includes("password: senhaDescartavel()") && !/entrada\??\.senha/.test(fn + lerFonte("src/lib/ativarConvite.js")));
   assert.ok(!/\.(insert|update|upsert|delete|rpc)\(/.test(fn));
   assert.ok(!/service_?role/i.test(["api.js", "ativarConvite.js", "vinculos.js"].map((f) => lerFonte(`src/lib/${f}`)).join("")));
 });

@@ -407,10 +407,11 @@ export async function removerArquivoConteudoCurso(path) {
   if (error) throw error;
 }
 
-// Cria a senha a partir do convite. Quem cria a identidade é o servidor (Edge
-// Function ativar-convite): o cadastro público do Auth permanece desligado.
-export async function primeiroAcesso(email, senha, convite) {
-  const { data, error } = await supabase.functions.invoke("ativar-convite", { body: { email, senha, convite } });
+// Pede o e-mail de ativação a partir do convite. Quem cria a identidade é o servidor
+// (Edge Function ativar-convite): o cadastro público do Auth permanece desligado.
+// A senha só é definida depois, na sessão aberta pelo e-mail (definirSenha).
+export async function primeiroAcesso(email, convite) {
+  const { data, error } = await supabase.functions.invoke("ativar-convite", { body: { email, convite } });
   if (error) {
     const corpo = await error.context?.json?.().catch(() => null);
     throw new Error(corpo?.erro || "ativacao indisponivel");
@@ -440,6 +441,17 @@ export function concluirConvitePendente() {
 export async function contaVeioDeConvite() {
   const { data: { session } } = await supabase.auth.getSession();
   return session?.user?.app_metadata?.kora_convite === true;
+}
+
+// Convidado que já provou a posse do e-mail, mas ainda não definiu a própria senha.
+export async function faltaDefinirSenha() {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user?.app_metadata?.kora_convite === true
+    && session.user.user_metadata?.kora_senha_definida !== true;
+}
+
+export async function definirSenha(senha) {
+  return supabase.auth.updateUser({ password: senha, data: { kora_senha_definida: true } });
 }
 
 // Converter lead em aluno matriculado
