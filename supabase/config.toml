@@ -6,3 +6,6 @@ verify_jwt = false
 
 [functions.payments-api-v1]
 verify_jwt = false
+
+[functions.ativar-convite]
+verify_jwt = false

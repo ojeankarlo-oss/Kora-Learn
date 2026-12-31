@@ -16,6 +16,7 @@ import { TemaContext, useTema } from "./TemaContexto";
 import ControleAcessibilidade from "./AcessibilidadeControle";
 import PreMatricula from "./PreMatricula";
 import PrimeiroAcesso from "./PrimeiroAcesso";
+import { capturarConviteDaUrl, mensagemPrimeiroAcesso, erroSeguro } from "./lib/vinculos";
 import Cadastro from "./Cadastro";
 import CriarEscola from "./CriarEscola";
 import AceiteScreen, { LGPD_VERSAO } from "./AceiteScreen";
@@ -49,7 +50,7 @@ import {
   listarUnidades, criarUnidade, alternarUnidade,
   contratoAtivo, meusAceites,
   documentosDoTenant,
-  salvarPreferenciasAcessibilidade,
+  salvarPreferenciasAcessibilidade, concluirConvitePendente, contaVeioDeConvite,
 } from "./lib/api";
 
 /* ---------- Contexto de tema (white-label) ---------- */
@@ -235,6 +236,8 @@ function LoginScreen({ onLogged }) {
       setErro(
         e?.message?.includes("Invalid login")
           ? "E-mail ou senha incorretos."
+          : e?.code === "email_not_confirmed"
+          ? "Confirme seu e-mail antes de entrar: abra a mensagem que enviamos a você."
           : "Não foi possível entrar. Verifique sua conexão e tente de novo."
       );
     } finally {
@@ -1755,7 +1758,10 @@ export default function App() {
 
   const [rota, setRota] = React.useState(getRouteFromHash());
   React.useEffect(() => {
-    const handler = () => setRota(getRouteFromHash(window.location.hash));
+    const handler = () => {
+      capturarConviteDaUrl(); // link do convite aberto numa aba que já estava no app
+      setRota(getRouteFromHash(window.location.hash));
+    };
     window.addEventListener('hashchange', handler);
         return () => window.removeEventListener('hashchange', handler);
   }, []);
@@ -1800,9 +1806,29 @@ export default function App() {
     const reqId = ++perfilReqIdRef.current;
     setErroPerfil("");
     try {
-      const status = await meuStatusOnboarding();
+      let status = await meuStatusOnboarding();
       if (reqId !== perfilReqIdRef.current) return;
       if (status && status.tem_tenant === false) {
+        try {
+          const vinculou = await concluirConvitePendente();
+          if (vinculou && window.location.hash.startsWith("#/primeiro-acesso")) window.location.hash = "#/";
+        } catch (e) {
+          if (reqId !== perfilReqIdRef.current) return;
+          console.error(erroSeguro(e));
+          setErroPerfil(mensagemPrimeiroAcesso(e?.message));
+          return;
+        }
+        status = await meuStatusOnboarding();
+        if (reqId !== perfilReqIdRef.current) return;
+      }
+      if (status && status.tem_tenant === false) {
+        // Quem chegou por convite nunca é levado a "Criar escola".
+        const porConvite = await contaVeioDeConvite();
+        if (reqId !== perfilReqIdRef.current) return;
+        if (porConvite) {
+          setErroPerfil("Falta concluir o vínculo com a escola. Volte ao login, abra de novo o link do convite neste navegador e entre com sua senha. Se ele expirou, peça um novo à escola.");
+          return;
+        }
         setEmailOnboarding(status.email || "");
         setPrecisaCriarEscola(true);
         return;
@@ -1878,7 +1904,7 @@ export default function App() {
     const [caminhoRota] = (rota || "#/").split("?");
   if (caminhoRota === '#/inscricao') return <PreMatricula />;
   if (caminhoRota === '#/cadastro') return <Cadastro onLogged={() => { window.location.hash = "#/"; }} />;
-  if (caminhoRota === '#/primeiro-acesso') return <PrimeiroAcesso onLogged={() => { carregarPerfil(); window.location.hash = "#/"; }} />;
+  if (caminhoRota === '#/primeiro-acesso') return <PrimeiroAcesso />;
   if (caminhoRota === '#/recuperar-senha') return <RecuperarSenhaScreen />;
   if (caminhoRota === '#/redefinir-senha') return <RedefinirSenhaScreen onLogged={() => { window.location.hash = "#/"; }} />;
   

@@ -43,3 +43,9 @@ npx --yes deno check --node-modules-dir=auto \
 ```
 
 O fluxo contra o Banco Inter deve ser homologado primeiro no Sandbox e somente depois configurado em produção. Certificados mTLS têm validade limitada e devem ser renovados antes da expiração.
+
+## Primeiro acesso por convite
+
+`ativar-convite` permite o primeiro acesso com o cadastro público desligado e a confirmação de e-mail ligada. Exige um convite válido e o e-mail do cadastro, cria a identidade sem e-mail confirmado e pede ao Auth o envio da confirmação. O vínculo com a escola continua em `vincular_minha_conta` (migration 039), depois da confirmação.
+
+Usa só `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY`, injetados pela plataforma. É pública (`verify_jwt = false`), pois quem ativa ainda não tem sessão. Requer envio de e-mail funcionando e o Site URL do Auth apontando para o app.

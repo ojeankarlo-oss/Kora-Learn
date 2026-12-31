@@ -56,7 +56,13 @@ function PasswordField({ label, value, onChange, placeholder, autoComplete = "ne
   );
 }
 
-export default function PrimeiroAcesso({ onLogged }) {
+const INFO_ESTADO = {
+  confirmacao_enviada: "Senha definida. Falta confirmar seu e-mail: abra a mensagem que enviamos e depois entre com sua senha. O acesso só fica ativo após esse passo.",
+  confirmacao_pendente: "Senha definida, mas não conseguimos enviar o e-mail de confirmação. Aguarde um minuto e envie este formulário de novo.",
+  conta_existente: "Já existe uma conta com este e-mail. Se ainda não confirmou, abra a mensagem enviada a você. Depois volte ao login e entre com sua senha para concluir.",
+};
+
+export default function PrimeiroAcesso() {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [confirmarSenha, setConfirmarSenha] = useState("");
@@ -96,30 +102,18 @@ export default function PrimeiroAcesso({ onLogged }) {
       // Convite capturado do fragmento por main.jsx (sessionStorage). O ?convite= na
       // query continua aceito só por compatibilidade com links antigos do fluxo 039.
       const convite = convitePendente() ?? new URLSearchParams(window.location.search).get("convite");
-      const { vinculado, needsConfirmation } = await primeiroAcesso(email.trim(), senha, convite);
-      limparConvitePendente();
-      if (vinculado === true) {
-        setInfo("Conta criada! Entrando...");
-        if (onLogged) onLogged();
-        window.location.hash = "#/";
-      } else if (needsConfirmation) {
-        setInfo("Enviamos um link de confirmação para seu e-mail.");
-      } else {
-        setInfo("Criamos seu login, mas não encontramos uma matrícula com este e-mail. Fale com a secretaria.");
+      if (!convite) {
+        setErro(mensagemPrimeiroAcesso("convite institucional requerido"));
+        return;
       }
+      // O convite continua guardado: só é usado no login, com o e-mail confirmado.
+      const estado = await primeiroAcesso(email.trim(), senha, convite);
+      setInfo(INFO_ESTADO[estado] ?? INFO_ESTADO.confirmacao_pendente);
     } catch (e) {
+      // Só texto da lista fechada; nunca ecoa URL, token ou detalhe.
       const msg = e?.message || "";
-      if (msg.includes("already registered") || msg.includes("already exists")) {
-        setErro("Este e-mail já está cadastrado. Use o botão de entrar ou recupere sua senha.");
-      } else if (msg.includes("password") && msg.includes("least")) {
-        setErro("A senha deve ter pelo menos 8 caracteres.");
-      } else if (convitePendente() || new URLSearchParams(window.location.search).get("convite")) {
-        // Erro do convite: só texto da lista fechada; nunca ecoa URL, token ou detalhe.
-        limparConvitePendente();
-        setErro(mensagemPrimeiroAcesso(msg));
-      } else {
-        setErro("Não foi possível criar sua conta. Tente novamente.");
-      }
+      if (msg === "convite invalido") limparConvitePendente();
+      setErro(mensagemPrimeiroAcesso(msg));
     } finally {
       setLoading(false);
     }

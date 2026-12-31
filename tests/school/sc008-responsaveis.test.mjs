@@ -11,6 +11,7 @@ import {
   erroSeguro, mensagemPrimeiroAcesso, CHAVE_CONVITE_PENDENTE,
 } from "../../src/lib/vinculos.js";
 import { resumoPorAluno } from "../../src/lib/resumoPortal.js";
+import { ativarConvite } from "../../src/lib/ativarConvite.js";
 
 const migration = fs.readFileSync(new URL("../../supabase/migrations/054_kora_school_sc008_guardians.sql", import.meta.url), "utf8");
 const api = fs.readFileSync(new URL("../../src/lib/apiResponsaveis.js", import.meta.url), "utf8");
@@ -234,4 +235,75 @@ test("mensagemPrimeiroAcesso: só lista fechada; qualquer outra vira texto gené
   const eco = mensagemPrimeiroAcesso("boom ?convite=" + TOKEN);
   assert.match(eco, /peça um novo convite/);
   assert.ok(!eco.includes(TOKEN));
+});
+
+// ---------------------------------------------------------------------------
+// RH — primeiro acesso do professor por convite, com cadastro público desligado.
+// ---------------------------------------------------------------------------
+const lerFonte = (p) => fs.readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
+function cenario({ convite = {}, usuario = {}, criacao = "criada", enviado = true } = {}) {
+  const chamadas = [];
+  return {
+    chamadas,
+    deps: {
+      agora: () => 1000,
+      hash: async (t) => `h:${t}`,
+      buscarConvite: async (h) => (h === `h:${TOKEN}` && convite ? { usuario_id: "u1", tenant_id: "A", expires_at: new Date(2000).toISOString(), consumed_at: null, ...convite } : null),
+      buscarUsuario: async () => (usuario ? { tenant_id: "A", email: "Prof@escola.invalid", perfil: "professor", ativo: true, auth_user_id: null, ...usuario } : null),
+      criarIdentidade: async (email) => { chamadas.push(["criar", email]); return criacao; },
+      enviarConfirmacao: async (email) => { chamadas.push(["confirmar", email]); return enviado; },
+    },
+  };
+}
+const pedido = { email: " prof@ESCOLA.invalid ", senha: "senha-sintetica", convite: TOKEN };
+
+test("ativar-convite: convite válido cria a identidade e pede confirmação de e-mail", async () => {
+  const c = cenario();
+  assert.deepEqual(await ativarConvite(pedido, c.deps), { status: 200, corpo: { estado: "confirmacao_enviada" } });
+  assert.deepEqual(c.chamadas, [["criar", "prof@escola.invalid"], ["confirmar", "prof@escola.invalid"]]);
+  assert.equal((await ativarConvite(pedido, cenario({ enviado: false }).deps)).corpo.estado, "confirmacao_pendente");
+  assert.equal((await ativarConvite(pedido, cenario({ criacao: "existente" }).deps)).corpo.estado, "conta_existente");
+});
+
+test("ativar-convite: qualquer recusa acontece ANTES de criar identidade", async () => {
+  const casos = [
+    [{ ...pedido, convite: undefined }, {}, "convite invalido"],
+    [{ ...pedido, convite: "f".repeat(64) }, {}, "convite invalido"],
+    [pedido, { convite: { expires_at: new Date(1000).toISOString() } }, "convite invalido"],
+    [pedido, { convite: { expires_at: "data ruim" } }, "convite invalido"],
+    [pedido, { convite: { consumed_at: new Date(1).toISOString() } }, "convite invalido"],
+    [pedido, { usuario: null }, "convite invalido"],
+    [pedido, { usuario: { tenant_id: "B" } }, "convite invalido"],
+    [pedido, { usuario: { ativo: false } }, "convite invalido"],
+    [pedido, { usuario: { auth_user_id: "x" } }, "convite invalido"],
+    [pedido, { usuario: { perfil: "super_admin" } }, "convite invalido"],
+    [{ ...pedido, email: "outro@escola.invalid" }, {}, "cadastro ausente ou ambiguo"],
+    [{ ...pedido, senha: "curta" }, {}, "senha recusada"],
+    [{ ...pedido, senha: "é".repeat(37) }, {}, "senha recusada"],
+    [null, {}, "convite invalido"],
+  ];
+  for (const [entrada, opcoes, erro] of casos) {
+    const c = cenario(opcoes);
+    const r = await ativarConvite(entrada, c.deps);
+    assert.ok(r.status >= 400, erro);
+    assert.deepEqual(r.corpo, { erro });
+    assert.deepEqual(c.chamadas, [], `${erro}: nada criado nem enviado`);
+  }
+});
+
+test("Edge Function: identidade nasce sem confirmação e nenhuma tabela é escrita", () => {
+  const fn = lerFonte("supabase/functions/ativar-convite/index.ts");
+  assert.ok(fn.includes("email_confirm: false") && !fn.includes("email_confirm: true"));
+  assert.ok(!/\.(insert|update|upsert|delete|rpc)\(/.test(fn));
+  assert.ok(!/service_?role/i.test(["api.js", "ativarConvite.js", "vinculos.js"].map((f) => lerFonte(`src/lib/${f}`)).join("")));
+});
+
+test("primeiro acesso não usa cadastro público e o RH não converte perfis", () => {
+  const fonteApi = lerFonte("src/lib/api.js");
+  const trecho = (nome) => { const i = fonteApi.indexOf(`function ${nome}(`); return fonteApi.slice(i, fonteApi.indexOf("\n}\n", i)); };
+  assert.ok(trecho("primeiroAcesso").includes('functions.invoke("ativar-convite"') && !trecho("primeiroAcesso").includes("signUp"));
+  assert.ok(!trecho("vincularAcessoProfessorColaborador").includes(".update("));
+  const rh = lerFonte("src/RH.jsx");
+  assert.ok(rh.includes("reemitirConvite(colab.usuario_id)") && rh.includes("aguardando ativação"));
+  assert.ok(!rh.includes("Login de professor criado"));
 });

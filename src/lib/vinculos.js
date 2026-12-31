@@ -147,6 +147,7 @@ export function mensagemPrimeiroAcesso(msg) {
   if (msg === "cadastro ausente ou ambiguo") return "Este link não corresponde ao e-mail informado. Use o e-mail do cadastro.";
   if (msg === "identidade nao elegivel") return "Esta conta já ativou o acesso. Entre com seu login.";
   if (msg === "convite institucional requerido") return "Abra o link enviado pela escola para ativar o acesso.";
+  if (msg === "senha recusada") return "Senha não aceita. Use de 8 a 72 caracteres e evite senhas fáceis.";
   return "Não foi possível ativar o acesso. Confira os dados ou peça um novo convite à escola.";
 }
 
@@ -161,6 +162,7 @@ export function mascararConvite(convite) {
 const MENSAGENS = {
   "gestao ativa da escola requerida": "Sem permissão: só a gestão da escola pode cadastrar responsáveis e gerenciar vínculos.",
   "staff ativo requerido": "Sem permissão para emitir convite.",
+  "cadastro nao elegivel": "Este cadastro já ativou o acesso ou está inativo.",
   "escrita fora da escola da sessao": "Sem permissão para alterar dados de outra escola.",
   "nome do responsavel invalido": "Informe um nome de responsável com até 120 caracteres.",
   "email do responsavel invalido": "Informe um e-mail válido.",
