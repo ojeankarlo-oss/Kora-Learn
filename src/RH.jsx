@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Users, UserPlus, Pencil, UserX, UserCheck, RefreshCw, AlertTriangle, Loader2, X, Link2 } from "lucide-react";
+import { Users, UserPlus, Pencil, UserX, UserCheck, RefreshCw, AlertTriangle, Loader2, X, Link2, KeyRound } from "lucide-react";
 import {
   listarColaboradores, criarColaborador, atualizarColaborador,
   desligarColaborador, reativarColaborador, listarUnidades,
-  vincularAcessoProfessorColaborador,
+  vincularAcessoProfessorColaborador, usuariosSemAcesso, corrigirEmailAntesDoConvite,
 } from "./lib/api";
+import { reemitirConvite } from "./lib/apiResponsaveis";
+import { linkConvite, mensagemErroVinculo, erroSeguro } from "./lib/vinculos";
 
 // Reconhece funcoes de ensino (hoje so "professor(a)"; poderia crescer para uma
 // lista configuravel por escola no futuro) para decidir quando oferecer o botao
@@ -232,6 +234,8 @@ export default function RH({ perfil, toast, T, onVincularTurmas }) {
   const [salvando, setSalvando] = useState(false);
   const [processandoId, setProcessandoId] = useState(null);
   const [vinculandoId, setVinculandoId] = useState(null);
+  const [semAcesso, setSemAcesso] = useState([]); // usuario_id que ainda não ativou o acesso
+  const [convite, setConvite] = useState(null); // { colab, token }, mostrado uma única vez
 
   const carregarUnidades = useCallback(async () => {
     try {
@@ -247,6 +251,7 @@ export default function RH({ perfil, toast, T, onVincularTurmas }) {
     try {
       setErro("");
       const data = await listarColaboradores({ souPerfilGestor, unidadeId: unidadeFiltro || undefined, busca });
+      setSemAcesso(await usuariosSemAcesso(data.map((c) => c.usuario_id)));
       setColaboradores(data);
     } catch (e) {
       console.error(e);
@@ -319,24 +324,61 @@ export default function RH({ perfil, toast, T, onVincularTurmas }) {
     }
   };
 
-  // Cria o login de professor deste colaborador (se ainda nao tiver) reaproveitando
-  // nome/email ja cadastrados no RH, e abre a tela de vinculo com turmas ja
-  // pre-selecionando esse professor. Ponto de entrada unico do cadastro de professor.
-  const vincularProfessor = async (colab) => {
-    setVinculandoId(colab.id);
+  // Emite o convite de uso único (24 h). O acesso só fica ativo quando o professor
+  // conclui o primeiro acesso; até lá a tela diz "aguardando ativação".
+  const emitirConvite = async (colab) => {
     try {
-      const jaTinhaAcesso = !!colab.usuario_id;
-      const usuarioId = await vincularAcessoProfessorColaborador(colab);
-      if (!jaTinhaAcesso) {
-        toast?.("Login de professor criado ✓");
-        await carregar();
-      }
-      onVincularTurmas?.({ ...colab, usuario_id: usuarioId });
+      const token = await reemitirConvite(colab.usuario_id);
+      setConvite({ colab, token });
+      toast?.("Convite gerado. Falta o professor ativar o acesso.");
     } catch (e) {
-      console.error(e);
-      toast?.(e?.message || "Erro ao dar acesso de professor");
+      console.error(erroSeguro(e));
+      toast?.(`Convite não emitido. ${mensagemErroVinculo(e)}`);
+    }
+  };
+
+  // Cadastra o professor deste colaborador reaproveitando nome/email ja informados no
+  // RH e emite o convite. Ponto de entrada unico do cadastro de professor.
+  const darAcesso = async (colab) => {
+    setVinculandoId(colab.id);
+    setConvite(null);
+    try {
+      const comUsuario = { ...colab, usuario_id: await vincularAcessoProfessorColaborador(colab) };
+      const pendente = (await usuariosSemAcesso([comUsuario.usuario_id])).length > 0;
+      if (pendente) await emitirConvite(comUsuario);
+      else toast?.("Este professor já tem acesso ativo.");
+      await carregar();
+    } catch (e) {
+      console.error(erroSeguro(e));
+      // Mensagens próprias (sem código do banco) já vêm prontas para o gestor.
+      toast?.(e?.code || e?.name === "TypeError" ? mensagemErroVinculo(e) : e?.message || "Erro ao dar acesso de professor");
     } finally {
       setVinculandoId(null);
+    }
+  };
+
+  const novoConvite = async (colab) => {
+    if (!window.confirm(`Emitir novo convite para ${colab.nome}? O convite anterior deixa de valer.`)) return;
+    setVinculandoId(colab.id);
+    setConvite(null);
+    try {
+      await corrigirEmailAntesDoConvite(colab);
+      await emitirConvite(colab);
+      await carregar();
+    } catch (e) {
+      console.error(erroSeguro(e));
+      toast?.(e?.code || e?.name === "TypeError" ? mensagemErroVinculo(e) : e?.message || "Convite não emitido.");
+    } finally {
+      setVinculandoId(null);
+    }
+  };
+
+  const copiarConvite = async () => {
+    try {
+      await navigator.clipboard.writeText(linkConvite(convite.token));
+      toast?.("Link do convite copiado ✓");
+    } catch {
+      toast?.("Copie o link manualmente.");
     }
   };
 
@@ -381,6 +423,24 @@ export default function RH({ perfil, toast, T, onVincularTurmas }) {
         </button>
       </div>
 
+      {convite && (
+        <div role="status" style={{ border: `1px solid ${corForest}`, borderRadius: 14, padding: 14, marginBottom: 12 }}>
+          <div style={{ fontWeight: 700, color: corInk }}>Convite de {convite.colab.nome}: acesso ainda não ativado</div>
+          <div style={{ fontSize: 12, color: corMuted, margin: "4px 0 8px" }}>
+            Válido por 24 horas, uso único. Envie ao professor: ele define a senha, confirma o e-mail e entra. Este link não será mostrado de novo.
+          </div>
+          <code style={{ display: "block", wordBreak: "break-all", fontSize: 12, background: "#F4F7F5", padding: 8, borderRadius: 8 }}>{linkConvite(convite.token)}</code>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+            {[["Copiar link", copiarConvite], ["Escolher turmas", () => onVincularTurmas?.(convite.colab)], ["Já enviei", () => setConvite(null)]].map(([texto, acao]) => (
+              <button key={texto} type="button" onClick={acao}
+                style={{ background: "none", border: `1px solid ${corForest}`, color: corForest, borderRadius: 10, padding: "6px 10px", fontSize: 12, fontWeight: 700, cursor: "pointer" }}>
+                {texto}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {erro ? (
         <div style={{ padding: 24, textAlign: "center", border: `1px solid ${corLine}`, borderRadius: 14 }}>
           <AlertTriangle size={26} color={corDanger} />
@@ -405,6 +465,7 @@ export default function RH({ perfil, toast, T, onVincularTurmas }) {
             const selo = seloSituacao(c.situacao, T);
             const unidadeNome = unidades.find((u) => u.id === c.unidade_id)?.nome;
             const ocupado = processandoId === c.id;
+            const pendente = !!c.usuario_id && semAcesso.includes(c.usuario_id);
             return (
               <div key={c.id} style={{ padding: "12px 14px", borderTop: i ? `1px solid ${corLine}` : "none", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                 <div>
@@ -414,6 +475,11 @@ export default function RH({ perfil, toast, T, onVincularTurmas }) {
                   <div style={{ fontSize: 12, color: corMuted }}>
                     {c.funcao} · {rotuloTipoVinculo(c.tipo_vinculo)}{unidadeNome ? ` · ${unidadeNome}` : ""}
                   </div>
+                  {ehFuncaoDeEnsino(c.funcao) && c.usuario_id && (
+                    <div style={{ fontSize: 12, color: corMuted, marginTop: 2 }}>
+                      {pendente ? "Acesso: aguardando ativação" : "Acesso: ativo"}
+                    </div>
+                  )}
                   {souPerfilGestor && (
                     <div style={{ fontSize: 12, color: corMuted, marginTop: 2 }}>
                       {c.salario_centavos != null ? formatarCentavos(c.salario_centavos) : "Salário não informado"}
@@ -428,10 +494,16 @@ export default function RH({ perfil, toast, T, onVincularTurmas }) {
                     style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: `1px solid ${corLine}`, color: corInk, borderRadius: 10, padding: "6px 10px", fontSize: 12, fontWeight: 700, cursor: ocupado ? "not-allowed" : "pointer" }}>
                     <Pencil size={13} /> Editar
                   </button>
+                  {ehFuncaoDeEnsino(c.funcao) && c.situacao !== "desligado" && pendente && (
+                    <button onClick={() => novoConvite(c)} disabled={ocupado || vinculandoId === c.id}
+                      style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: `1px solid ${corLine}`, color: corInk, borderRadius: 10, padding: "6px 10px", fontSize: 12, fontWeight: 700, cursor: (ocupado || vinculandoId === c.id) ? "not-allowed" : "pointer" }}>
+                      <KeyRound size={13} /> Emitir novo convite
+                    </button>
+                  )}
                   {ehFuncaoDeEnsino(c.funcao) && c.situacao !== "desligado" && (
-                    <button onClick={() => vincularProfessor(c)} disabled={ocupado || vinculandoId === c.id}
+                    <button onClick={() => (c.usuario_id ? onVincularTurmas?.(c) : darAcesso(c))} disabled={ocupado || vinculandoId === c.id}
                       style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: `1px solid ${corForest}`, color: corForest, borderRadius: 10, padding: "6px 10px", fontSize: 12, fontWeight: 700, cursor: (ocupado || vinculandoId === c.id) ? "not-allowed" : "pointer" }}>
-                      <Link2 size={13} /> {vinculandoId === c.id ? "Vinculando..." : c.usuario_id ? "Vincular às turmas" : "Dar acesso de professor"}
+                      <Link2 size={13} /> {vinculandoId === c.id ? "Aguarde..." : c.usuario_id ? "Vincular às turmas" : "Dar acesso de professor"}
                     </button>
                   )}
                   {c.situacao !== "desligado" ? (

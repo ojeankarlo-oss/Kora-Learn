@@ -5,6 +5,7 @@
 import { supabase } from "./supabaseClient";
 import { opcoesDoGestor, opcoesDoProfessor, alunosDaRoster, conferirPresencasSalvas } from "./atribuicoes";
 import { inserirQuestao } from "./questoes";
+import { convitePendente, limparConvitePendente } from "./vinculos";
 
 /* ---------------- AUTENTICACAO ---------------- */
 
@@ -406,13 +407,51 @@ export async function removerArquivoConteudoCurso(path) {
   if (error) throw error;
 }
 
-export async function primeiroAcesso(email, senha, convite) {
-  const { data, error } = await supabase.auth.signUp({ email, password: senha });
-  if (error) throw error;
-  if (!convite || !data.session) return { user: data.user, vinculado: false, needsConfirmation: !!data.user && !data.session };
-  const { data: vinculado, error: e2 } = await supabase.rpc("vincular_minha_conta", { p_convite: convite });
-  if (e2) throw e2;
-  return { user: data.user, vinculado, needsConfirmation: !!data.user && !data.session };
+// Pede o e-mail de ativação a partir do convite. Quem cria a identidade é o servidor
+// (Edge Function ativar-convite): o cadastro público do Auth permanece desligado.
+// A senha só é definida depois, na sessão aberta pelo e-mail (definirSenha).
+export async function primeiroAcesso(email, convite) {
+  const { data, error } = await supabase.functions.invoke("ativar-convite", { body: { email, convite } });
+  if (error) {
+    const corpo = await error.context?.json?.().catch(() => null);
+    throw new Error(corpo?.erro || "ativacao indisponivel");
+  }
+  return data?.estado; // "confirmacao_enviada" | "confirmacao_pendente" | "conta_existente"
+}
+
+// Conclui o vínculo com a escola no primeiro login com e-mail confirmado. O convite
+// fica guardado até aqui. Chamadas simultâneas compartilham a mesma tentativa.
+let conclusaoEmCurso = null;
+export function concluirConvitePendente() {
+  conclusaoEmCurso ??= (async () => {
+    const convite = convitePendente();
+    if (!convite) return false;
+    const { error } = await supabase.rpc("vincular_minha_conta", { p_convite: convite });
+    if (error) {
+      if (error.code === "42501") limparConvitePendente(); // recusa definitiva; falha de rede mantém
+      throw error;
+    }
+    limparConvitePendente();
+    return true;
+  })().finally(() => { conclusaoEmCurso = null; });
+  return conclusaoEmCurso;
+}
+
+// Conta criada por convite (marca gravada só pelo servidor, em app_metadata).
+export async function contaVeioDeConvite() {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user?.app_metadata?.kora_convite === true;
+}
+
+// Convidado que já provou a posse do e-mail, mas ainda não definiu a própria senha.
+export async function faltaDefinirSenha() {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user?.app_metadata?.kora_convite === true
+    && session.user.user_metadata?.kora_senha_definida !== true;
+}
+
+export async function definirSenha(senha) {
+  return supabase.auth.updateUser({ password: senha, data: { kora_senha_definida: true } });
 }
 
 // Converter lead em aluno matriculado
@@ -1516,8 +1555,7 @@ export async function materiaisEAvisosDoAluno() {
 }
 
 // Cria um usuario com perfil 'professor' (sem auth_user_id ainda) para que a
-// pessoa possa fazer "Primeiro acesso" depois com o mesmo e-mail, igual ao
-// fluxo ja usado para alunos (ver primeiroAcesso/vincular_minha_conta).
+// pessoa ative o acesso com o convite emitido em seguida pelo RH.
 export async function criarUsuarioProfessor({ nome, email }) {
   const perfil = await meuPerfil();
   const { data, error } = await supabase
@@ -1526,7 +1564,7 @@ export async function criarUsuarioProfessor({ nome, email }) {
       tenant_id: perfil.tenant_id,
       perfil: "professor",
       nome,
-      email,
+      email: email.trim().toLowerCase(),
     })
     .select()
     .single();
@@ -1534,27 +1572,38 @@ export async function criarUsuarioProfessor({ nome, email }) {
   return data;
 }
 
+// Dos usuários informados, quais ainda não ativaram o acesso (sem login vinculado).
+export async function usuariosSemAcesso(usuarioIds) {
+  const ids = [...new Set((usuarioIds ?? []).filter(Boolean))];
+  if (!ids.length) return [];
+  const { data, error } = await supabase.from("usuarios").select("id").in("id", ids).is("auth_user_id", null);
+  if (error) throw error;
+  return (data ?? []).map((u) => u.id);
+}
+
 // Usuario (qualquer perfil) ja existente com esse e-mail neste tenant. Existe
 // para nunca duplicar login: "usuarios" tem unique constraint (tenant_id, email)
 // e cadastros de teste anteriores (ou outro fluxo, ex.: aluno) podem ja ter
 // criado uma linha com o mesmo e-mail antes do colaborador pedir acesso de professor.
 async function buscarUsuarioPorEmailNoTenant(email, tenantId) {
+  // Sem diferenciar maiúsculas: cadastros antigos podem ter gravado o e-mail como digitado.
+  const alvo = email.trim().toLowerCase();
   const { data, error } = await supabase
     .from("usuarios")
     .select("id, perfil, nome, email")
     .eq("tenant_id", tenantId)
-    .eq("email", email)
-    .maybeSingle();
+    .ilike("email", alvo.replace(/[\\%_]/g, "\\$&"));
   if (error) throw error;
-  return data;
+  const iguais = (data ?? []).filter((u) => u.email?.trim().toLowerCase() === alvo);
+  return iguais.find((u) => u.perfil !== "professor") ?? iguais[0] ?? null;
 }
 
 // Ponto único de entrada para dar acesso de professor a um colaborador do RH
 // (colaboradores.usuario_id, migration 008). Reaproveita criarUsuarioProfessor
 // usando nome/email já cadastrados no RH, sem pedir de novo, e evita criar um
 // segundo login se o colaborador já tiver um usuario_id vinculado — ou se já
-// existir um usuario com esse e-mail no tenant (reaproveita, só garante perfil
-// 'professor'), evitando o erro de unique constraint (tenant_id, email).
+// existir um professor com esse e-mail no tenant. E-mail de outro perfil (aluno,
+// responsável, gestão) é recusado: o RH nunca converte o perfil de ninguém.
 export async function vincularAcessoProfessorColaborador(colaborador) {
   if (colaborador.usuario_id) return colaborador.usuario_id;
   if (!colaborador.email) {
@@ -1562,14 +1611,12 @@ export async function vincularAcessoProfessorColaborador(colaborador) {
   }
 
   let usuarioId;
+  let outroPerfil = false;
   try {
     const perfil = await meuPerfil();
     const existente = await buscarUsuarioPorEmailNoTenant(colaborador.email, perfil.tenant_id);
     if (existente) {
-      if (existente.perfil !== "professor") {
-        const { error } = await supabase.from("usuarios").update({ perfil: "professor" }).eq("id", existente.id);
-        if (error) throw error;
-      }
+      outroPerfil = existente.perfil !== "professor";
       usuarioId = existente.id;
     } else {
       const usuario = await criarUsuarioProfessor({ nome: colaborador.nome, email: colaborador.email });
@@ -1579,14 +1626,36 @@ export async function vincularAcessoProfessorColaborador(colaborador) {
     console.error(e);
     throw new Error("Não foi possível criar o acesso de professor. Tente novamente.");
   }
+  if (outroPerfil) {
+    throw new Error("Este e-mail já é usado por outro perfil nesta escola. Informe outro e-mail para o professor.");
+  }
 
   try {
     await atualizarColaborador(colaborador.id, { usuario_id: usuarioId });
   } catch (e) {
     console.error(e);
-    throw new Error("Login criado, mas não foi possível vincular ao colaborador. Tente novamente.");
+    throw new Error("Professor cadastrado, mas não foi possível vincular ao colaborador. Tente novamente.");
   }
   return usuarioId;
+}
+
+// Antes de reemitir o convite: se o e-mail foi corrigido no RH, corrige também o
+// cadastro do professor que AINDA não ativou o acesso (o convite só vale para o
+// e-mail do cadastro). Nunca mexe em login já ativo nem em outro perfil.
+export async function corrigirEmailAntesDoConvite(colaborador) {
+  const alvo = colaborador.email?.trim().toLowerCase();
+  if (!alvo) return;
+  const { data: atual, error } = await supabase.from("usuarios")
+    .select("email, perfil, tenant_id, auth_user_id").eq("id", colaborador.usuario_id).single();
+  if (error) throw error;
+  if (atual.email === alvo || atual.auth_user_id || atual.perfil !== "professor") return;
+  const dono = await buscarUsuarioPorEmailNoTenant(alvo, atual.tenant_id);
+  if (dono && dono.id !== colaborador.usuario_id) {
+    throw new Error("Este e-mail já é usado por outro cadastro nesta escola. Corrija o e-mail do colaborador.");
+  }
+  const { error: e2 } = await supabase.from("usuarios").update({ email: alvo })
+    .eq("id", colaborador.usuario_id).eq("perfil", "professor").is("auth_user_id", null).select("id").single();
+  if (e2) throw e2;
 }
 
 // KPIs do mes corrente (somas em centavos + contagens). RLS restringe ao tenant.

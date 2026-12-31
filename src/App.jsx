@@ -16,6 +16,7 @@ import { TemaContext, useTema } from "./TemaContexto";
 import ControleAcessibilidade from "./AcessibilidadeControle";
 import PreMatricula from "./PreMatricula";
 import PrimeiroAcesso from "./PrimeiroAcesso";
+import { capturarConviteDaUrl, mensagemPrimeiroAcesso, erroSeguro } from "./lib/vinculos";
 import Cadastro from "./Cadastro";
 import CriarEscola from "./CriarEscola";
 import AceiteScreen, { LGPD_VERSAO } from "./AceiteScreen";
@@ -49,7 +50,8 @@ import {
   listarUnidades, criarUnidade, alternarUnidade,
   contratoAtivo, meusAceites,
   documentosDoTenant,
-  salvarPreferenciasAcessibilidade,
+  salvarPreferenciasAcessibilidade, concluirConvitePendente, contaVeioDeConvite,
+  faltaDefinirSenha, definirSenha,
 } from "./lib/api";
 
 /* ---------- Contexto de tema (white-label) ---------- */
@@ -235,6 +237,8 @@ function LoginScreen({ onLogged }) {
       setErro(
         e?.message?.includes("Invalid login")
           ? "E-mail ou senha incorretos."
+          : e?.code === "email_not_confirmed"
+          ? "Confirme seu e-mail antes de entrar: abra a mensagem que enviamos a você."
           : "Não foi possível entrar. Verifique sua conexão e tente de novo."
       );
     } finally {
@@ -388,7 +392,7 @@ function RecuperarSenhaScreen() {
   );
 }
 
-function RedefinirSenhaScreen({ onLogged }) {
+function RedefinirSenhaScreen({ onLogged, convite = false }) {
   const [senha, setSenha] = useState("");
   const [confirmarSenha, setConfirmarSenha] = useState("");
   const [erro, setErro] = useState("");
@@ -463,11 +467,13 @@ function RedefinirSenhaScreen({ onLogged }) {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password: senha });
+      const { error } = await definirSenha(senha);
       if (error) {
         const msg = error.message?.toLowerCase() || "";
         const isExpired = msg.includes("expired") || msg.includes("invalid") || msg.includes("token");
-        if (isExpired) {
+        if (error.code === "weak_password") {
+          setErro(mensagemPrimeiroAcesso("senha recusada"));
+        } else if (isExpired) {
           setErro("O link de recuperação expirou ou é inválido. Solicite um novo link e tente novamente.");
           setLinkErro(true);
         } else {
@@ -476,7 +482,7 @@ function RedefinirSenhaScreen({ onLogged }) {
         return;
       }
 
-      setInfo("Senha redefinida! Entrando...");
+      setInfo(convite ? "Senha criada! Entrando..." : "Senha redefinida! Entrando...");
       window.setTimeout(() => {
         if (onLogged) {
           onLogged();
@@ -497,9 +503,9 @@ function RedefinirSenhaScreen({ onLogged }) {
       <div style={{ width: "100%", maxWidth: 400, background: "#fff", borderRadius: 24, padding: 24 }}>
         <div style={{ textAlign: "center", marginBottom: 18 }}>
           <LogoKora light={false} size={24} />
-          <div className="kl-display" style={{ fontSize: 18, fontWeight: 700, color: T.ink, marginTop: 12 }}>Redefinir senha</div>
+          <div className="kl-display" style={{ fontSize: 18, fontWeight: 700, color: T.ink, marginTop: 12 }}>{convite ? "Crie sua senha" : "Redefinir senha"}</div>
           <div style={{ fontSize: 13, color: T.muted, marginTop: 8, lineHeight: 1.5 }}>
-            Crie uma nova senha para acessar a plataforma.
+            {convite ? "E-mail confirmado. Agora crie a senha que você usará para entrar." : "Crie uma nova senha para acessar a plataforma."}
           </div>
         </div>
 
@@ -574,11 +580,11 @@ function RedefinirSenhaScreen({ onLogged }) {
           )}
 
           <button type="submit" disabled={loading || !recoveryReady || !requisitosOk} style={{ width: "100%", marginTop: 16, padding: 13, borderRadius: 12, border: "none", background: loading || !recoveryReady || !requisitosOk ? "#9DB5AC" : T.forest, color: "#fff", fontWeight: 600, fontSize: 14, cursor: loading || !recoveryReady || !requisitosOk ? "not-allowed" : "pointer" }}>
-            {loading ? "Salvando…" : "Redefinir senha"}
+            {loading ? "Salvando…" : convite ? "Criar senha" : "Redefinir senha"}
           </button>
         </form>
 
-        <button onClick={() => { window.location.hash = "#/"; }} style={{ width: "100%", marginTop: 10, background: "transparent", border: "none", color: T.forest, fontSize: 13, fontWeight: 600 }}>
+        <button onClick={() => { if (convite) sair(); window.location.hash = "#/"; }} style={{ width: "100%", marginTop: 10, background: "transparent", border: "none", color: T.forest, fontSize: 13, fontWeight: 600 }}>
           Voltar ao login
         </button>
       </div>
@@ -1755,7 +1761,10 @@ export default function App() {
 
   const [rota, setRota] = React.useState(getRouteFromHash());
   React.useEffect(() => {
-    const handler = () => setRota(getRouteFromHash(window.location.hash));
+    const handler = () => {
+      capturarConviteDaUrl(); // link do convite aberto numa aba que já estava no app
+      setRota(getRouteFromHash(window.location.hash));
+    };
     window.addEventListener('hashchange', handler);
         return () => window.removeEventListener('hashchange', handler);
   }, []);
@@ -1765,6 +1774,7 @@ export default function App() {
   const [erroPerfil, setErroPerfil] = useState("");
   const [precisaCriarEscola, setPrecisaCriarEscola] = useState(false);
   const [emailOnboarding, setEmailOnboarding] = useState("");
+  const [precisaSenha, setPrecisaSenha] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
   // temaBase: identidade visual do tenant (marca). tema: temaBase + preferências de acessibilidade aplicadas.
   const [temaBase, setTemaBase] = useState(TEMA_PADRAO);
@@ -1800,12 +1810,48 @@ export default function App() {
     const reqId = ++perfilReqIdRef.current;
     setErroPerfil("");
     try {
-      const status = await meuStatusOnboarding();
+      // Convidado: antes de usar o convite, a pessoa cria a própria senha. Isso só é
+      // possível na sessão aberta pelo e-mail, que prova a posse do endereço.
+      const falta = await faltaDefinirSenha();
+      if (reqId !== perfilReqIdRef.current) return;
+      setPrecisaSenha(falta);
+      if (falta) return;
+      let status = await meuStatusOnboarding();
       if (reqId !== perfilReqIdRef.current) return;
       if (status && status.tem_tenant === false) {
-        setEmailOnboarding(status.email || "");
-        setPrecisaCriarEscola(true);
-        return;
+        try {
+          const vinculou = await concluirConvitePendente();
+          if (vinculou && window.location.hash.startsWith("#/primeiro-acesso")) window.location.hash = "#/";
+        } catch (e) {
+          if (reqId !== perfilReqIdRef.current) return;
+          console.error(erroSeguro(e));
+          setErroPerfil(mensagemPrimeiroAcesso(e?.message));
+          return;
+        }
+        status = await meuStatusOnboarding();
+        if (reqId !== perfilReqIdRef.current) return;
+      }
+      if (status && status.tem_tenant === false) {
+        // Quem chegou por convite nunca é levado a "Criar escola".
+        const porConvite = await contaVeioDeConvite();
+        if (reqId !== perfilReqIdRef.current) return;
+        // E-mail confirmado em outra aba: o convite está na aba original, que conclui
+        // o vínculo ao receber a sessão. Espera um pouco antes de pedir algo à pessoa.
+        for (let i = 0; porConvite && status?.tem_tenant === false && i < 3; i += 1) {
+          await new Promise((r) => setTimeout(r, 1000));
+          if (reqId !== perfilReqIdRef.current) return;
+          status = await meuStatusOnboarding();
+          if (reqId !== perfilReqIdRef.current) return;
+        }
+        if (porConvite && status?.tem_tenant === false) {
+          setErroPerfil("Falta concluir o vínculo com a escola. Volte ao login, abra de novo o link do convite neste navegador e entre com sua senha. Se ele expirou, peça um novo à escola.");
+          return;
+        }
+        if (!porConvite) {
+          setEmailOnboarding(status.email || "");
+          setPrecisaCriarEscola(true);
+          return;
+        }
       }
     } catch (e) {
       if (reqId !== perfilReqIdRef.current) return;
@@ -1861,7 +1907,7 @@ export default function App() {
       }
       setLogged(!!session);
       if (session) carregarPerfil();
-      else { setPerfil(null); setErroPerfil(""); setPrecisaCriarEscola(false); setEmailOnboarding(""); }
+      else { setPerfil(null); setErroPerfil(""); setPrecisaCriarEscola(false); setPrecisaSenha(false); setEmailOnboarding(""); }
     });
     return () => sub.subscription.unsubscribe();
   }, [carregarPerfil]);
@@ -1878,10 +1924,11 @@ export default function App() {
     const [caminhoRota] = (rota || "#/").split("?");
   if (caminhoRota === '#/inscricao') return <PreMatricula />;
   if (caminhoRota === '#/cadastro') return <Cadastro onLogged={() => { window.location.hash = "#/"; }} />;
-  if (caminhoRota === '#/primeiro-acesso') return <PrimeiroAcesso onLogged={() => { carregarPerfil(); window.location.hash = "#/"; }} />;
+  if (caminhoRota === '#/primeiro-acesso') return <PrimeiroAcesso />;
   if (caminhoRota === '#/recuperar-senha') return <RecuperarSenhaScreen />;
   if (caminhoRota === '#/redefinir-senha') return <RedefinirSenhaScreen onLogged={() => { window.location.hash = "#/"; }} />;
-  
+  if (logged && precisaSenha) return <RedefinirSenhaScreen convite onLogged={() => {}} />;
+
   return (
     <TemaContext.Provider value={tema}>
       <div className="kl-body" style={{ minHeight: "100vh", background: tema.paper, zoom: "var(--kl-font-scale)" }}>
