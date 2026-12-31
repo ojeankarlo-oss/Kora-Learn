@@ -9,7 +9,7 @@ const { KORA_STG_FIXTURE_PASSWORD: PASSWORD, KORA_STG_API_URL: API, KORA_STG_ANO
 const MAIL = "http://127.0.0.1:54324/api/v1";
 const RUN = Date.now();
 const prof = (n) => ({ nome: `RH Professor ${n}`, email: `rh-prof-${n}-${RUN}@kora-staging.invalid`.toLowerCase() });
-const P1 = prof("Um"), P2 = prof("Dois"), P3 = prof("Tres");
+const P1 = prof("Um"), P2 = prof("Dois"), P3 = prof("Tres"), P4 = prof("Quatro");
 const SENHA = `Rh-${RUN}-aA1!`;
 const st = {};
 
@@ -70,14 +70,22 @@ async function cadastrar(page, { nome, email }) {
 const linha = (page, nome) => page.locator("div").filter({ hasText: nome }).filter({ has: page.getByRole("button", { name: "Editar" }) }).last();
 const codigo = (page) => page.getByRole("status").locator("code");
 const token = (link) => link.split("convite=")[1];
-async function definirSenha(page, link, email, senha) {
+async function pedirEmail(page, link, email) {
   await page.goto(link);
   await expect(page).not.toHaveURL(/convite=/);
   await page.getByPlaceholder("seu@email.com").fill(email);
+  await expect(page.getByPlaceholder("Mínimo 8 caracteres")).toHaveCount(0);
+  await page.getByRole("button", { name: "Receber e-mail de ativação" }).click();
+  await expect(page.getByText("Enviamos um e-mail para você")).toBeVisible();
+}
+async function criarSenha(page, senha) {
+  await expect(page.getByText("Crie sua senha")).toBeVisible();
   await page.getByPlaceholder("Mínimo 8 caracteres").fill(senha);
   await page.getByPlaceholder("Repita a senha").fill(senha);
   await page.getByRole("button", { name: "Criar senha" }).click();
 }
+const entrar = async (email, senha) => (await cliente().auth.signInWithPassword({ email, password: senha })).error?.code ?? "ok";
+const INTRUSO = `Intruso-${RUN}-aA1!`;
 
 test.beforeAll(() => {
   sql(`update public.tenants set config = jsonb_set(coalesce(config,'{}'::jsonb),'{modulos}', coalesce(config->'modulos','{}'::jsonb) || '{"rh":true}') where slug like 'kora-stg-%'`);
@@ -113,21 +121,24 @@ test("RH-03 convite expirado, e-mail divergente e token inventado são recusados
   st.link = st.link.split("convite=")[0] + "convite=" + data;
 });
 
-test("RH-04 professor define senha, só entra após confirmar o e-mail e vê apenas o que lhe foi atribuído", async ({ browser }) => {
+test("RH-04 convite interceptado não define senha; professor prova o e-mail, cria a senha e vê apenas o que lhe foi atribuído", async ({ browser }) => {
   const ctx = await browser.newContext();
   const p = await ctx.newPage();
-  await definirSenha(p, st.link, P1.email, SENHA);
-  await expect(p.getByText("Falta confirmar seu e-mail")).toBeVisible();
-  await p.getByRole("button", { name: "Voltar ao login" }).click();
-  await preencherLogin(p, P1.email, SENHA);
-  await expect(p.getByText("Confirme seu e-mail antes de entrar")).toBeVisible();
+  // Convite interceptado: quem tem o link e o e-mail tenta impor a própria senha.
+  expect((await ativar({ email: P1.email, senha: INTRUSO, convite: token(st.link) })).corpo).toEqual({ estado: "confirmacao_enviada" });
+  await pedirEmail(p, st.link, P1.email);
+  expect(await entrar(P1.email, INTRUSO)).toBe("invalid_credentials");
   expect(sql(`select (u.auth_user_id is null) || '|' || (a.email_confirmed_at is null) from public.usuarios u, auth.users a where u.email='${P1.email}' and a.email='${P1.email}'`)).toBe("true|true");
-
-  // Reenvio do formulário com outra senha não troca a senha já definida.
-  expect((await ativar({ email: P1.email, senha: "outra-senha-qualquer", convite: token(st.link) })).corpo).toEqual({ estado: "conta_existente" });
-  // Confirmação no servidor, sem depender do fragmento do redirecionamento (Cloudflare Access).
-  const r = await fetch(await linkDeConfirmacao(P1.email), { redirect: "manual" });
-  expect(r.status).toBe(303);
+  await p.goto(await linkDeConfirmacao(P1.email)); // dono da caixa de e-mail
+  await expect(p.getByText("Crie sua senha")).toBeVisible();
+  // E-mail confirmado, senha ainda não criada: ninguém entra por senha e nada foi vinculado.
+  expect(await entrar(P1.email, INTRUSO)).toBe("invalid_credentials");
+  expect((await ativar({ email: P1.email, senha: INTRUSO, convite: token(st.link) })).corpo).toEqual({ estado: "conta_existente" });
+  expect(sql(`select auth_user_id is null from public.usuarios where email='${P1.email}'`)).toBe("t");
+  await criarSenha(p, SENHA);
+  await expect(p.getByText("Portal do professor")).toBeVisible();
+  expect(await entrar(P1.email, INTRUSO)).toBe("invalid_credentials");
+  await p.getByRole("button", { name: "Sair" }).click();
   await preencherLogin(p, P1.email, SENHA);
   await expect(p.getByText("Portal do professor")).toBeVisible();
   await expect(p.getByText("Nenhuma turma atribuída a você ainda", { exact: false })).toBeVisible();
@@ -203,12 +214,12 @@ test("RH-08 confirmação aberta em outro navegador não cria escola; reabrir o 
   const link = await codigo(page).innerText();
   const a = await browser.newContext();
   const pa = await a.newPage();
-  await definirSenha(pa, link, P2.email, SENHA);
-  await expect(pa.getByText("Falta confirmar seu e-mail")).toBeVisible();
+  await pedirEmail(pa, link, P2.email);
   await a.close();
   const b = await browser.newContext();
   const pb = await b.newPage();
   await pb.goto(await linkDeConfirmacao(P2.email));
+  await criarSenha(pb, SENHA);
   await expect(pb.getByText("Falta concluir o vínculo com a escola", { exact: false })).toBeVisible();
   await pb.getByRole("button", { name: "Voltar ao login" }).click();
   await expect(pb.getByText("Entrar na plataforma")).toBeVisible();
@@ -245,14 +256,71 @@ test("RH-10 e-mail digitado errado é corrigido no RH; confirmação em nova aba
 
   const ctx = await browser.newContext();
   const original = await ctx.newPage();
-  await definirSenha(original, link, P3.email, SENHA);
-  await expect(original.getByText("Falta confirmar seu e-mail")).toBeVisible();
+  await pedirEmail(original, link, P3.email);
   const nova = await ctx.newPage();
   await nova.goto(await linkDeConfirmacao(P3.email));
+  await criarSenha(nova, SENHA);
   await expect(nova.getByText("Portal do professor")).toBeVisible({ timeout: 15_000 });
   await expect(original.getByText("Portal do professor")).toBeVisible({ timeout: 15_000 });
   await expect(nova.getByText("Falta concluir o vínculo", { exact: false })).toHaveCount(0);
   await ctx.close();
+});
+
+test("RH-11 pedidos simultâneos, senha plantada, link antigo e vínculo concorrente", async () => {
+  const g = await como(M.users.gestorA.email);
+  const novo = await g.from("usuarios").insert({ tenant_id: M.tenants.A.id, perfil: "professor", ...P4 }).select("id").single();
+  expect(novo.error).toBeNull();
+  const conv = await g.rpc("criar_convite_vinculo", { p_usuario_id: novo.data.id });
+  expect(conv.error).toBeNull();
+  const pedido = { email: P4.email, senha: INTRUSO, convite: conv.data };
+  const respostas = await Promise.all([ativar(pedido), ativar(pedido), ativar(pedido)]);
+  for (const r of respostas) expect([200, 500]).toContain(r.status); // disputa na criação falha fechada
+  expect(await ativar(pedido)).toEqual({ status: 200, corpo: { estado: "confirmacao_enviada" } });
+  expect(sql(`select count(*) from auth.users where email='${P4.email}'`)).toBe("1");
+  expect(await entrar(P4.email, INTRUSO)).toBe("invalid_credentials");
+  const antigo = await linkDeConfirmacao(P4.email);
+  // Identidade não confirmada com senha definida por terceiro antes desta correção.
+  sql(`update auth.users set encrypted_password = extensions.crypt('${INTRUSO}', extensions.gen_salt('bf')) where email='${P4.email}'`);
+  expect(await entrar(P4.email, INTRUSO)).toBe("email_not_confirmed");
+  expect((await ativar(pedido)).corpo).toEqual({ estado: "confirmacao_enviada" });
+  expect(await entrar(P4.email, INTRUSO)).toBe("invalid_credentials");
+  let atual = antigo;
+  await expect.poll(async () => (atual = await linkDeConfirmacao(P4.email))).not.toBe(antigo);
+  const abrir = async (l) => (await fetch(l, { redirect: "manual" })).headers.get("location");
+  expect(await abrir(antigo)).toContain("error=");
+  const destino = await abrir(atual);
+  const sessao = new URLSearchParams(new URL(destino).hash.slice(1));
+  expect(sessao.get("access_token")).toBeTruthy();
+  expect(await abrir(atual), "link do e-mail é de uso único").toContain("error=");
+  expect(await entrar(P4.email, INTRUSO)).toBe("invalid_credentials");
+  const dono = cliente();
+  expect((await dono.auth.setSession({ access_token: sessao.get("access_token"), refresh_token: sessao.get("refresh_token") })).error).toBeNull();
+  expect((await dono.auth.updateUser({ password: SENHA })).error).toBeNull();
+  const vinculos = await Promise.all([1, 2].map(() => dono.rpc("vincular_minha_conta", { p_convite: conv.data })));
+  expect(vinculos.filter((v) => !v.error)).toHaveLength(1);
+  expect(vinculos.find((v) => v.error).error.code).toBe("42501");
+  expect(await ativar(pedido)).toEqual({ status: 403, corpo: { erro: "convite invalido" } });
+  expect(await entrar(P4.email, SENHA)).toBe("ok");
+});
+
+test("RH-12 aluno e responsável concluem o primeiro acesso pelo mesmo caminho", async ({ browser }) => {
+  const g = await como(M.users.gestorA.email);
+  for (const perfil of ["aluno", "responsavel"]) {
+    const email = `rh-${perfil}-${RUN}@kora-staging.invalid`;
+    const novo = await g.from("usuarios").insert({ tenant_id: M.tenants.A.id, perfil, nome: `RH ${perfil}`, email }).select("id").single();
+    expect(novo.error, perfil).toBeNull();
+    const conv = await g.rpc("criar_convite_vinculo", { p_usuario_id: novo.data.id });
+    expect(conv.error, perfil).toBeNull();
+    const ctx = await browser.newContext();
+    const p = await ctx.newPage();
+    await pedirEmail(p, st.link.split("convite=")[0] + "convite=" + conv.data, email);
+    await p.goto(await linkDeConfirmacao(email));
+    await criarSenha(p, SENHA);
+    await expect.poll(() => sql(`select perfil || '|' || (auth_user_id is not null) from public.usuarios where id='${novo.data.id}'`)).toBe(`${perfil}|true`);
+    await expect(p.getByRole("button", { name: "Sair" }).first()).toBeVisible();
+    expect(await entrar(email, SENHA)).toBe("ok");
+    await ctx.close();
+  }
 });
 
 test("RH-09 ao final, cadastro público e confirmação continuam como no piloto", configuracaoPiloto);
