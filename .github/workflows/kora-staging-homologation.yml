@@ -1,0 +1,55 @@
+# Homologação efêmera do convite de professor (RH). Só em staging/homologation-**.
+# Stack Supabase local no runner, dados sintéticos, sem secrets do repositório.
+name: KORA Staging Homologation (ephemeral)
+on:
+  push:
+    branches: ['staging/homologation-**']
+permissions:
+  contents: read
+concurrency:
+  group: kora-staging-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      KORA_STG_CONFIRM: I_UNDERSTAND_DISPOSABLE
+      KORA_STG_MODE: local
+      KORA_STG_SUPABASE_CLI_VERSION: '2.122.1'
+      STG: KORA-STAGING-READINESS-01/staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash "$STG/scripts/stack-preflight.sh" reserve
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Provision (signup OFF, confirmations ON)
+        run: |
+          command -v psql || { sudo apt-get update && sudo apt-get install --yes postgresql-client; }
+          bash "$STG/scripts/provision-rh.sh"
+      - name: Build app against the local stack
+        run: |
+          export VITE_SUPABASE_URL="$KORA_STG_API_URL" VITE_SUPABASE_ANON_KEY="$KORA_STG_ANON_KEY"
+          node "$STG/scripts/guard.mjs"
+          npx vite build --outDir "$RUNNER_TEMP/kora-stg-dist" --emptyOutDir
+          node "$STG/scripts/scan-bundle.mjs" "$RUNNER_TEMP/kora-stg-dist"
+      - name: RH journey (Playwright)
+        run: |
+          (npx vite preview --outDir "$RUNNER_TEMP/kora-stg-dist" --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/preview.log" 2>&1 &)
+          cd "$STG/e2e"
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          npx playwright test --config playwright.config.mjs rh/
+      - name: Edge Function log (redacted)
+        if: failure()
+        run: |
+          docker logs "$(docker ps -qf name=edge_runtime)" > "$RUNNER_TEMP/fn.log" 2>&1 || true
+          node "$STG/scripts/redact-log.mjs" --secrets-env "$RUNNER_TEMP/kora-stg/.stack.env" "$RUNNER_TEMP/fn.log" | tail -40
+      - name: Cleanup
+        if: always()
+        run: bash "$STG/scripts/cleanup.sh"
