@@ -51,6 +51,7 @@ import {
   contratoAtivo, meusAceites,
   documentosDoTenant,
   salvarPreferenciasAcessibilidade, concluirConvitePendente, contaVeioDeConvite,
+  faltaDefinirSenha, definirSenha,
 } from "./lib/api";
 
 /* ---------- Contexto de tema (white-label) ---------- */
@@ -391,7 +392,7 @@ function RecuperarSenhaScreen() {
   );
 }
 
-function RedefinirSenhaScreen({ onLogged }) {
+function RedefinirSenhaScreen({ onLogged, convite = false }) {
   const [senha, setSenha] = useState("");
   const [confirmarSenha, setConfirmarSenha] = useState("");
   const [erro, setErro] = useState("");
@@ -466,11 +467,13 @@ function RedefinirSenhaScreen({ onLogged }) {
 
     setLoading(true);
     try {
-      const { error } = await supabase.auth.updateUser({ password: senha });
+      const { error } = await definirSenha(senha);
       if (error) {
         const msg = error.message?.toLowerCase() || "";
         const isExpired = msg.includes("expired") || msg.includes("invalid") || msg.includes("token");
-        if (isExpired) {
+        if (error.code === "weak_password") {
+          setErro(mensagemPrimeiroAcesso("senha recusada"));
+        } else if (isExpired) {
           setErro("O link de recuperação expirou ou é inválido. Solicite um novo link e tente novamente.");
           setLinkErro(true);
         } else {
@@ -479,7 +482,7 @@ function RedefinirSenhaScreen({ onLogged }) {
         return;
       }
 
-      setInfo("Senha redefinida! Entrando...");
+      setInfo(convite ? "Senha criada! Entrando..." : "Senha redefinida! Entrando...");
       window.setTimeout(() => {
         if (onLogged) {
           onLogged();
@@ -500,9 +503,9 @@ function RedefinirSenhaScreen({ onLogged }) {
       <div style={{ width: "100%", maxWidth: 400, background: "#fff", borderRadius: 24, padding: 24 }}>
         <div style={{ textAlign: "center", marginBottom: 18 }}>
           <LogoKora light={false} size={24} />
-          <div className="kl-display" style={{ fontSize: 18, fontWeight: 700, color: T.ink, marginTop: 12 }}>Redefinir senha</div>
+          <div className="kl-display" style={{ fontSize: 18, fontWeight: 700, color: T.ink, marginTop: 12 }}>{convite ? "Crie sua senha" : "Redefinir senha"}</div>
           <div style={{ fontSize: 13, color: T.muted, marginTop: 8, lineHeight: 1.5 }}>
-            Crie uma nova senha para acessar a plataforma.
+            {convite ? "E-mail confirmado. Agora crie a senha que você usará para entrar." : "Crie uma nova senha para acessar a plataforma."}
           </div>
         </div>
 
@@ -577,11 +580,11 @@ function RedefinirSenhaScreen({ onLogged }) {
           )}
 
           <button type="submit" disabled={loading || !recoveryReady || !requisitosOk} style={{ width: "100%", marginTop: 16, padding: 13, borderRadius: 12, border: "none", background: loading || !recoveryReady || !requisitosOk ? "#9DB5AC" : T.forest, color: "#fff", fontWeight: 600, fontSize: 14, cursor: loading || !recoveryReady || !requisitosOk ? "not-allowed" : "pointer" }}>
-            {loading ? "Salvando…" : "Redefinir senha"}
+            {loading ? "Salvando…" : convite ? "Criar senha" : "Redefinir senha"}
           </button>
         </form>
 
-        <button onClick={() => { window.location.hash = "#/"; }} style={{ width: "100%", marginTop: 10, background: "transparent", border: "none", color: T.forest, fontSize: 13, fontWeight: 600 }}>
+        <button onClick={() => { if (convite) sair(); window.location.hash = "#/"; }} style={{ width: "100%", marginTop: 10, background: "transparent", border: "none", color: T.forest, fontSize: 13, fontWeight: 600 }}>
           Voltar ao login
         </button>
       </div>
@@ -1771,6 +1774,7 @@ export default function App() {
   const [erroPerfil, setErroPerfil] = useState("");
   const [precisaCriarEscola, setPrecisaCriarEscola] = useState(false);
   const [emailOnboarding, setEmailOnboarding] = useState("");
+  const [precisaSenha, setPrecisaSenha] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
   // temaBase: identidade visual do tenant (marca). tema: temaBase + preferências de acessibilidade aplicadas.
   const [temaBase, setTemaBase] = useState(TEMA_PADRAO);
@@ -1806,6 +1810,12 @@ export default function App() {
     const reqId = ++perfilReqIdRef.current;
     setErroPerfil("");
     try {
+      // Convidado: antes de usar o convite, a pessoa cria a própria senha. Isso só é
+      // possível na sessão aberta pelo e-mail, que prova a posse do endereço.
+      const falta = await faltaDefinirSenha();
+      if (reqId !== perfilReqIdRef.current) return;
+      setPrecisaSenha(falta);
+      if (falta) return;
       let status = await meuStatusOnboarding();
       if (reqId !== perfilReqIdRef.current) return;
       if (status && status.tem_tenant === false) {
@@ -1897,7 +1907,7 @@ export default function App() {
       }
       setLogged(!!session);
       if (session) carregarPerfil();
-      else { setPerfil(null); setErroPerfil(""); setPrecisaCriarEscola(false); setEmailOnboarding(""); }
+      else { setPerfil(null); setErroPerfil(""); setPrecisaCriarEscola(false); setPrecisaSenha(false); setEmailOnboarding(""); }
     });
     return () => sub.subscription.unsubscribe();
   }, [carregarPerfil]);
@@ -1917,7 +1927,8 @@ export default function App() {
   if (caminhoRota === '#/primeiro-acesso') return <PrimeiroAcesso />;
   if (caminhoRota === '#/recuperar-senha') return <RecuperarSenhaScreen />;
   if (caminhoRota === '#/redefinir-senha') return <RedefinirSenhaScreen onLogged={() => { window.location.hash = "#/"; }} />;
-  
+  if (logged && precisaSenha) return <RedefinirSenhaScreen convite onLogged={() => {}} />;
+
   return (
     <TemaContext.Provider value={tema}>
       <div className="kl-body" style={{ minHeight: "100vh", background: tema.paper, zoom: "var(--kl-font-scale)" }}>

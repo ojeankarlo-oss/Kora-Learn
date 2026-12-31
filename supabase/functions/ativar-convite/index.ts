@@ -21,6 +21,13 @@ async function sha256Hex(texto: string): Promise<string> {
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Nunca é devolvida, registrada ou guardada: só impede o login por senha até a
+// pessoa definir a sua, já com o e-mail comprovado.
+function senhaDescartavel(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("") + "aA1!";
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ erro: "metodo nao permitido" }, 405);
@@ -49,23 +56,26 @@ Deno.serve(async (req) => {
         if (error) throw new Error("consulta_usuario");
         return data;
       },
-      criarIdentidade: async (email: string, senha: string) => {
-        const { error } = await admin.auth.admin.createUser({
-          email, password: senha, email_confirm: false, app_metadata: { kora_convite: true },
+      prepararIdentidade: async (email: string) => {
+        // Cria (ou localiza) a identidade não confirmada, sem enviar e-mail. O link
+        // gerado é descartado e invalida os anteriores até o envio abaixo.
+        const { data, error } = await admin.auth.admin.generateLink({ type: "invite", email });
+        if (error?.code === "email_exists") return "confirmada";
+        if (error || !data.user) throw new Error("preparar_identidade");
+        const { error: e2 } = await admin.auth.admin.updateUserById(data.user.id, {
+          password: senhaDescartavel(), app_metadata: { kora_convite: true },
         });
-        if (!error) return "criada";
-        if (error.code === "email_exists" || error.code === "user_already_exists") return "existente";
-        if (error.code === "weak_password") return "senha_recusada";
-        throw new Error("criar_identidade");
+        if (e2) throw new Error("proteger_identidade");
+        return "preparada";
       },
-      enviarConfirmacao: async (email: string) => {
-        const { error } = await admin.auth.resend({ type: "signup", email });
+      enviarConvite: async (email: string) => {
+        const { error } = await admin.auth.admin.inviteUserByEmail(email);
         return !error;
       },
     });
     return json(corpo, status);
   } catch (e) {
-    // Só o nome da etapa: nunca e-mail, senha, convite ou erro bruto.
+    // Só o nome da etapa: nunca e-mail, convite ou erro bruto.
     const etapa = e instanceof Error && /^[a-z_]{1,40}$/.test(e.message) ? e.message : "inesperado";
     console.error(JSON.stringify({ service: "ativar-convite", etapa }));
     return json({ erro: "ativacao indisponivel" }, 500);
