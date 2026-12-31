@@ -3,7 +3,7 @@ import { Users, UserPlus, Pencil, UserX, UserCheck, RefreshCw, AlertTriangle, Lo
 import {
   listarColaboradores, criarColaborador, atualizarColaborador,
   desligarColaborador, reativarColaborador, listarUnidades,
-  vincularAcessoProfessorColaborador, usuariosSemAcesso,
+  vincularAcessoProfessorColaborador, usuariosSemAcesso, corrigirEmailAntesDoConvite,
 } from "./lib/api";
 import { reemitirConvite } from "./lib/apiResponsaveis";
 import { linkConvite, mensagemErroVinculo, erroSeguro } from "./lib/vinculos";
@@ -361,9 +361,16 @@ export default function RH({ perfil, toast, T, onVincularTurmas }) {
     if (!window.confirm(`Emitir novo convite para ${colab.nome}? O convite anterior deixa de valer.`)) return;
     setVinculandoId(colab.id);
     setConvite(null);
-    await emitirConvite(colab);
-    await carregar();
-    setVinculandoId(null);
+    try {
+      await corrigirEmailAntesDoConvite(colab);
+      await emitirConvite(colab);
+      await carregar();
+    } catch (e) {
+      console.error(erroSeguro(e));
+      toast?.(e?.code || e?.name === "TypeError" ? mensagemErroVinculo(e) : e?.message || "Convite não emitido.");
+    } finally {
+      setVinculandoId(null);
+    }
   };
 
   const copiarConvite = async () => {
