@@ -1627,6 +1627,25 @@ export async function vincularAcessoProfessorColaborador(colaborador) {
   return usuarioId;
 }
 
+// Antes de reemitir o convite: se o e-mail foi corrigido no RH, corrige também o
+// cadastro do professor que AINDA não ativou o acesso (o convite só vale para o
+// e-mail do cadastro). Nunca mexe em login já ativo nem em outro perfil.
+export async function corrigirEmailAntesDoConvite(colaborador) {
+  const alvo = colaborador.email?.trim().toLowerCase();
+  if (!alvo) return;
+  const { data: atual, error } = await supabase.from("usuarios")
+    .select("email, perfil, tenant_id, auth_user_id").eq("id", colaborador.usuario_id).single();
+  if (error) throw error;
+  if (atual.email === alvo || atual.auth_user_id || atual.perfil !== "professor") return;
+  const dono = await buscarUsuarioPorEmailNoTenant(alvo, atual.tenant_id);
+  if (dono && dono.id !== colaborador.usuario_id) {
+    throw new Error("Este e-mail já é usado por outro cadastro nesta escola. Corrija o e-mail do colaborador.");
+  }
+  const { error: e2 } = await supabase.from("usuarios").update({ email: alvo })
+    .eq("id", colaborador.usuario_id).eq("perfil", "professor").is("auth_user_id", null).select("id").single();
+  if (e2) throw e2;
+}
+
 // KPIs do mes corrente (somas em centavos + contagens). RLS restringe ao tenant.
 export async function kpisFinanceiro() {
   const agora = new Date();

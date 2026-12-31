@@ -57,9 +57,9 @@ function PasswordField({ label, value, onChange, placeholder, autoComplete = "ne
 }
 
 const INFO_ESTADO = {
-  confirmacao_enviada: "Senha definida. Falta confirmar seu e-mail: abra a mensagem que enviamos e depois entre com sua senha. O acesso só fica ativo após esse passo.",
+  confirmacao_enviada: "Senha definida. Falta confirmar seu e-mail: mantenha esta página aberta, abra neste mesmo navegador a mensagem que enviamos e depois entre com sua senha. O acesso só fica ativo após esse passo.",
   confirmacao_pendente: "Senha definida, mas não conseguimos enviar o e-mail de confirmação. Aguarde um minuto e envie este formulário de novo.",
-  conta_existente: "Já existe uma conta com este e-mail. Se ainda não confirmou, abra a mensagem enviada a você. Depois volte ao login e entre com sua senha para concluir.",
+  conta_existente: "Já existe uma conta com este e-mail. Se ainda não confirmou, abra a mensagem de confirmação; se ela não chegou, aguarde um minuto e envie este formulário de novo. Depois volte ao login e entre com sua senha para concluir.",
 };
 
 export default function PrimeiroAcesso() {

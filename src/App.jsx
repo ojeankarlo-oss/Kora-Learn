@@ -1825,13 +1825,23 @@ export default function App() {
         // Quem chegou por convite nunca é levado a "Criar escola".
         const porConvite = await contaVeioDeConvite();
         if (reqId !== perfilReqIdRef.current) return;
-        if (porConvite) {
+        // E-mail confirmado em outra aba: o convite está na aba original, que conclui
+        // o vínculo ao receber a sessão. Espera um pouco antes de pedir algo à pessoa.
+        for (let i = 0; porConvite && status?.tem_tenant === false && i < 3; i += 1) {
+          await new Promise((r) => setTimeout(r, 1000));
+          if (reqId !== perfilReqIdRef.current) return;
+          status = await meuStatusOnboarding();
+          if (reqId !== perfilReqIdRef.current) return;
+        }
+        if (porConvite && status?.tem_tenant === false) {
           setErroPerfil("Falta concluir o vínculo com a escola. Volte ao login, abra de novo o link do convite neste navegador e entre com sua senha. Se ele expirou, peça um novo à escola.");
           return;
         }
-        setEmailOnboarding(status.email || "");
-        setPrecisaCriarEscola(true);
-        return;
+        if (!porConvite) {
+          setEmailOnboarding(status.email || "");
+          setPrecisaCriarEscola(true);
+          return;
+        }
       }
     } catch (e) {
       if (reqId !== perfilReqIdRef.current) return;
