@@ -9,7 +9,7 @@ const { KORA_STG_FIXTURE_PASSWORD: PASSWORD, KORA_STG_API_URL: API, KORA_STG_ANO
 const MAIL = "http://127.0.0.1:54324/api/v1";
 const RUN = Date.now();
 const prof = (n) => ({ nome: `RH Professor ${n}`, email: `rh-prof-${n}-${RUN}@kora-staging.invalid`.toLowerCase() });
-const P1 = prof("Um"), P2 = prof("Dois");
+const P1 = prof("Um"), P2 = prof("Dois"), P3 = prof("Tres");
 const SENHA = `Rh-${RUN}-aA1!`;
 const st = {};
 
@@ -166,8 +166,9 @@ test("RH-06 convite usado é recusado e as escolas continuam isoladas", async ()
   expect(error).toBeNull();
   expect(minhas).toHaveLength(1);
   for (const t of ["turmas", "usuarios", "matriculas", "colaboradores"]) {
-    const { data } = await professor.from(t).select("id").eq("tenant_id", M.tenants.B.id);
-    expect(data ?? [], `professor A lendo ${t} de B`).toEqual([]);
+    const { data, error: e } = await professor.from(t).select("id").eq("tenant_id", M.tenants.B.id);
+    expect(e, `erro ao ler ${t}`).toBeNull();
+    expect(data, `professor A lendo ${t} de B`).toEqual([]);
   }
   expect((await professor.from("usuario_vinculo_convites").select("usuario_id")).error?.code).toBe("42501");
   const uid = sql(`select id from public.usuarios where email='${P1.email}'`);
@@ -178,7 +179,7 @@ test("RH-06 convite usado é recusado e as escolas continuam isoladas", async ()
     expect(data).toEqual([]);
   }
   expect((await gb.rpc("criar_convite_vinculo", { p_usuario_id: uid })).error?.code).toBe("42501");
-  expect((await gb.rpc("create_teacher_assignment", { p_teacher_user_id: uid, p_class_id: M.turmas.B1.id, p_subject_id: M.disciplinas.B.id })).error).not.toBeNull();
+  expect((await gb.rpc("create_teacher_assignment", { p_teacher_user_id: uid, p_class_id: M.turmas.B1.id, p_subject_id: M.disciplinas.B.id })).error?.code).toBe("23514");
 });
 
 test("RH-07 e-mail de aluno ou gestor é recusado sem converter o perfil", async ({ page }) => {
@@ -217,6 +218,41 @@ test("RH-08 confirmação aberta em outro navegador não cria escola; reabrir o 
   await preencherLogin(pb, P2.email, SENHA);
   await expect(pb.getByText("Portal do professor")).toBeVisible();
   await b.close();
+});
+
+test("RH-10 e-mail digitado errado é corrigido no RH; confirmação em nova aba conclui sem erro", async ({ page, browser }) => {
+  await abrirRH(page);
+  const errado = P3.email.replace("rh-prof", "rh-porf");
+  await cadastrar(page, { nome: P3.nome, email: errado });
+  await linha(page, P3.nome).getByRole("button", { name: "Dar acesso de professor" }).click();
+  await expect(codigo(page)).toBeVisible();
+  const editar = async (email) => {
+    await linha(page, P3.nome).getByRole("button", { name: "Editar" }).click();
+    await page.getByPlaceholder("colaborador@exemplo.com").fill(email);
+    await page.locator("form button[type=submit]").click();
+    await expect(page.getByPlaceholder("colaborador@exemplo.com")).toHaveCount(0);
+    page.once("dialog", (d) => d.accept());
+    await linha(page, P3.nome).getByRole("button", { name: "Emitir novo convite" }).click();
+  };
+  // E-mail de outro cadastro: recusado, sem convite e sem mudar ninguém.
+  await editar(M.users.alunoA2.email);
+  await expect(page.getByText("já é usado por outro cadastro", { exact: false })).toBeVisible();
+  await expect(codigo(page)).toHaveCount(0);
+  expect(sql(`select email from public.usuarios where nome='${P3.nome}'`)).toBe(errado);
+  await editar(P3.email);
+  await expect(codigo(page)).toBeVisible();
+  const link = await codigo(page).innerText();
+
+  const ctx = await browser.newContext();
+  const original = await ctx.newPage();
+  await definirSenha(original, link, P3.email, SENHA);
+  await expect(original.getByText("Falta confirmar seu e-mail")).toBeVisible();
+  const nova = await ctx.newPage();
+  await nova.goto(await linkDeConfirmacao(P3.email));
+  await expect(nova.getByText("Portal do professor")).toBeVisible({ timeout: 15_000 });
+  await expect(original.getByText("Portal do professor")).toBeVisible({ timeout: 15_000 });
+  await expect(nova.getByText("Falta concluir o vínculo", { exact: false })).toHaveCount(0);
+  await ctx.close();
 });
 
 test("RH-09 ao final, cadastro público e confirmação continuam como no piloto", configuracaoPiloto);
