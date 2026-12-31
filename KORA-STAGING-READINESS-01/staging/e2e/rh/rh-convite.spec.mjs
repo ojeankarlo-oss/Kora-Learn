@@ -8,7 +8,7 @@ const M = JSON.parse(readFileSync(new URL("../../fixtures/fixture-manifest.json"
 const { KORA_STG_FIXTURE_PASSWORD: PASSWORD, KORA_STG_API_URL: API, KORA_STG_ANON_KEY: ANON, KORA_STG_DB_URL: DB } = process.env;
 const MAIL = "http://127.0.0.1:54324/api/v1";
 const RUN = Date.now();
-const prof = (n) => ({ nome: `RH Professor ${n}`, email: `rh-prof-${n}-${RUN}@kora-staging.invalid` });
+const prof = (n) => ({ nome: `RH Professor ${n}`, email: `rh-prof-${n}-${RUN}@kora-staging.invalid`.toLowerCase() });
 const P1 = prof("Um"), P2 = prof("Dois");
 const SENHA = `Rh-${RUN}-aA1!`;
 const st = {};
