@@ -1,13 +1,36 @@
-name: Deploy GitHub Pages
+name: Deploy GitHub Pages (legado)
+
+# LEGADO — GitHub Pages despublicado em 2026-12-28.
+# O Cloudflare Pages (kora-learn-demo.pages.dev, com Cloudflare Access) é o
+# ambiente oficial do piloto. Este workflow NÃO publica mais em push.
+# Execução só manual e explícita, contra um projeto Supabase informado pelo
+# operador. Nenhum endereço do Supabase legado fica embutido aqui.
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      supabase_url:
+        description: "VITE_SUPABASE_URL (ex.: projeto piloto)"
+        required: true
+        type: string
+      supabase_anon_key:
+        description: "VITE_SUPABASE_ANON_KEY (chave pública/publishable do mesmo projeto)"
+        required: true
+        type: string
+      tenant_id:
+        description: "VITE_TENANT_ID (opcional)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   pages: write
   id-token: write
   contents: read
+
+concurrency:
+  group: github-pages-legacy
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy:
@@ -27,9 +50,9 @@ jobs:
 
       - name: Build
         env:
-          VITE_SUPABASE_URL: https://goxaeupwxhbiobvvwnxj.supabase.co
-          VITE_SUPABASE_ANON_KEY: sb_publishable_j5ibrtWDjEvXWKzuYZMO3g_F-sflqZn
-          VITE_TENANT_ID: 819085f6-19da-41b5-a22c-345198c96699
+          VITE_SUPABASE_URL: ${{ inputs.supabase_url }}
+          VITE_SUPABASE_ANON_KEY: ${{ inputs.supabase_anon_key }}
+          VITE_TENANT_ID: ${{ inputs.tenant_id }}
         run: npm run build
 
       - uses: actions/configure-pages@v4
